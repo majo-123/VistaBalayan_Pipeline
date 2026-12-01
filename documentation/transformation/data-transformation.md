@@ -255,7 +255,6 @@ Values that cannot be converted or validated are rejected from the clean output 
 
 Rejected records are not silently deleted. They must be recorded for review and may be corrected and processed again after verification. The pipeline maintains counts of successful conversions, failed conversions, and rejected records for reporting and auditing under Sections 7 and 8.
 
-
 ## 5. Business Transformation Rules
 
 This stage transforms cleaned VistaBalayan tourism data into business-ready data for visitor monitoring, accommodation analysis, and monthly tourism reporting. The rules include derived columns, joins, aggregations, and filtering. Each rule is applied after data cleaning, and records excluded by business rules are counted and logged with their corresponding reasons.
@@ -387,7 +386,6 @@ For aggregation, validation will compare the measures contributed by eligible in
 
 **Implementation note:** These checks define the required validation criteria. The final documentation should identify which checks are actually implemented in `pipeline/transform.py` and which remain planned. Derived fields and aggregated outputs should only be validated if the transformation code generates them.
 
-
 ## 8. Transformation Metadata and Log Specification
 
 Transformation metadata and logs will be used to monitor each VistaBalayan transformation batch, track processing results, identify errors, and maintain traceability between extracted source data and transformed output. Each run should have a unique `run_id` linked to the corresponding extraction run through `parent_run_id`. This reference allows the transformation stage to trace its input without duplicating the extraction-stage metadata.
@@ -501,7 +499,6 @@ Deletion should follow an authorized and documented process. Records must not be
 
 **Implementation note:** The 30-day retention period is a proposed project policy. The actual storage paths, access controls, automated deletion procedures, and quarantine mechanisms must be verified against the current repository before they are documented as implemented.
 
-
 ## 10. Transformation Acceptance and Handover Rules
 
 The Transformation Acceptance and Handover Rules define the conditions that determine whether transformed VistaBalayan tourism data is ready to proceed to the Load Stage. Unlike the Extraction Stage, which determines whether extracted data can proceed to transformation, this stage evaluates the correctness, completeness, consistency, and validation results of the transformed output.
@@ -581,7 +578,6 @@ Before handover, the transformation pipeline should confirm that all required ou
 If a batch is rejected or fails, it must not be handed over. The Pipeline Maintainer should review the transformation logs and quarantine records, correct the identified problem, and rerun the affected transformation when appropriate. The failed batch's original logs and metadata should be preserved for auditing and troubleshooting.
 
 Manual approvals must include the reviewer's identity, decision, date and time, and justification. A batch with unresolved critical failures cannot be approved through manual review.
-
 
 ## 11. Common Transformation Problems and Mitigation
 

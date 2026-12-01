@@ -1,0 +1,3 @@
+accommodation_report_id,establishment_id,report_date,report_status,total_rooms,occupied_rooms,guest_check_ins,total_guest_nights,report_year,report_month,occupancy_rate
+acc-001,est-001,2026-01-31,submitted,20,15,24,38,2026,01,75.0
+acc-002,est-002,2026-02-01,submitted,12,6,9,14,2026,02,50.0
