@@ -1,0 +1,45 @@
+table_schema,table_name,constraint_name,constraint_type,column_name,referenced_table,referenced_column
+public,accommodation_reports,2200_17861_17_not_null,CHECK,,,,
+public,accommodation_reports,2200_17861_18_not_null,CHECK,,,,
+public,accommodation_reports,2200_17861_1_not_null,CHECK,,,,
+public,accommodation_reports,2200_17861_20_not_null,CHECK,,,,
+public,accommodation_reports,2200_17861_21_not_null,CHECK,,,,
+public,accommodation_reports,2200_17861_2_not_null,CHECK,,,,
+public,accommodation_reports,2200_17861_4_not_null,CHECK,,,,
+public,accommodation_reports,2200_17861_5_not_null,CHECK,,,,
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,total_occupied_rooms
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,total_rooms
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,guest_nights
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,rooms_occupied
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,total_check_ins
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,total_guest_nights
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,guest_check_ins
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,foreign_guest_nights
+public,accommodation_reports,accommodation_reports_nonnegative_check,CHECK,,accommodation_reports,foreign_guest_check_ins
+public,accommodation_reports,accommodation_reports_short_stay_nonnegative_check,CHECK,,accommodation_reports,short_stay_check_ins
+public,accommodation_reports,accommodation_reports_short_stay_nonnegative_check,CHECK,,accommodation_reports,total_check_ins
+public,accommodation_reports,accommodation_reports_short_stay_nonnegative_check,CHECK,,accommodation_reports,room_usage_count
+public,accommodation_reports,accommodation_reports_establishment_id_fkey,FOREIGN KEY,establishment_id,establishments,id
+public,accommodation_reports,accommodation_reports_reviewed_by_fkey,FOREIGN KEY,reviewed_by,profiles,id
+public,accommodation_reports,accommodation_reports_submitted_by_fkey,FOREIGN KEY,submitted_by,profiles,id
+public,accommodation_reports,accommodation_reports_pkey,PRIMARY KEY,id,accommodation_reports,id
+public,establishments,2200_17819_17_not_null,CHECK,,,,
+public,establishments,2200_17819_1_not_null,CHECK,,,,
+public,establishments,2200_17819_2_not_null,CHECK,,,,
+public,establishments,2200_17819_3_not_null,CHECK,,,,
+public,establishments,2200_17819_4_not_null,CHECK,,,,
+public,establishments,establishments_dot_classification_check,CHECK,,establishments,dot_classification
+public,establishments,establishments_reporting_mode_check,CHECK,,establishments,reporting_mode
+public,establishments,establishments_pkey,PRIMARY KEY,id,establishments,id
+public,room_occupancy_details,2200_17889_10_not_null,CHECK,,,,
+public,room_occupancy_details,2200_17889_11_not_null,CHECK,,,,
+public,room_occupancy_details,2200_17889_1_not_null,CHECK,,,,
+public,room_occupancy_details,room_occupancy_details_accommodation_report_id_fkey,FOREIGN KEY,accommodation_report_id,accommodation_reports,id
+public,room_occupancy_details,room_occupancy_details_pkey,PRIMARY KEY,id,room_occupancy_details,id
+public,visitor_reports,2200_17833_1_not_null,CHECK,,,,
+public,visitor_reports,2200_17833_2_not_null,CHECK,,,,
+public,visitor_reports,2200_17833_4_not_null,CHECK,,,,
+public,visitor_reports,visitor_reports_establishment_id_fkey,FOREIGN KEY,establishment_id,establishments,id
+public,visitor_reports,visitor_reports_reviewed_by_fkey,FOREIGN KEY,reviewed_by,profiles,id
+public,visitor_reports,visitor_reports_submitted_by_fkey,FOREIGN KEY,submitted_by,profiles,id
+public,visitor_reports,visitor_reports_pkey,PRIMARY KEY,id,visitor_reports,id
