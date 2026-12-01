@@ -1,0 +1,3 @@
+visitor_report_id,establishment_id,report_date,report_status,male_visitors,female_visitors,total_visitors,report_year,report_month,calculated_total_visitors
+vis-001,est-001,2026-01-15,submitted,42,58,100,2026,01,100
+vis-002,est-002,2026-01-31,submitted,18,22,40,2026,01,40

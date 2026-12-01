@@ -1,0 +1,14 @@
+{
+  "policy_version": "1.0",
+  "log_retention_days": 30,
+  "audit_retention_days": 365,
+  "investigation_hold_overrides_deletion": true,
+  "archive_before_delete": true,
+  "authorized_operators": ["lab-admin", "etl-operator"],
+  "protected_directories": [
+    "documentation/transformation/logs",
+    "documentation/load/logs",
+    "pipeline/transformed"
+  ],
+  "notes": "Apply retention only after the retention period and any investigation hold have ended."
+}

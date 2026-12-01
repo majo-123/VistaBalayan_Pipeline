@@ -1,0 +1,4 @@
+id,name,type,status,created_at,updated_at
+est-101,Portside Lodge,Hotel,active,2026-01-02,2026-01-02
+est-101,Duplicate Portside Lodge,Hotel,active,2026-01-03,2026-01-03
+,Missing ID Resort,Resort,active,2026-01-04,2026-01-04

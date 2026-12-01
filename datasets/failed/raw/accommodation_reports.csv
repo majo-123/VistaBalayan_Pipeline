@@ -1,0 +1,3 @@
+id,establishment_id,report_date,status,total_rooms,occupied_rooms
+acc-101,est-101,2026-02-01,submitted,8,12
+acc-102,est-999,2026-02-02,submitted,4,2

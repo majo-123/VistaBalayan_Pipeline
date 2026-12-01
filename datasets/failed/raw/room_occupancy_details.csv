@@ -1,0 +1,3 @@
+id,accommodation_report_id,room_type,number_of_rooms,occupied_rooms
+room-101,acc-101,Standard,8,9
+room-102,acc-999,Deluxe,4,1
