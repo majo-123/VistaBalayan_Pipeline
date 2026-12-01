@@ -1,6 +1,5 @@
 # VistaBalayan Pipeline Technical Metadata (Supplemental)
 
-This supplemental file is new evidence. It does not replace or edit the contributor-owned documentation under `documentation/extraction`, `documentation/transformation`, or `documentation/load`.
 
 ## Pipeline overview
 
