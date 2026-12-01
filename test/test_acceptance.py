@@ -44,7 +44,7 @@ class AcceptanceTests(unittest.TestCase):
             root = Path(directory)
             make_raw(root / "raw")
             result = run(root / "missing.sqlite", root / "raw", root / "out", root / "logs", "TRN_VALID", "EXT_FIXTURE_001", self.handover(root))
-            self.assertEqual(result["acceptance_decision"], "APPROVED FOR LOAD")
+            self.assertEqual(result["acceptance_decision"], "APPROVED")
             self.assertEqual(result["quarantine_count"], 0)
             manifest = __import__("json").loads((root / "out" / "handover.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["status"], "APPROVED")
@@ -55,7 +55,7 @@ class AcceptanceTests(unittest.TestCase):
             root = Path(directory)
             make_raw(root / "raw", invalid=True)
             result = run(root / "missing.sqlite", root / "raw", root / "out", root / "logs", "TRN_INVALID", "EXT_FIXTURE_001", self.handover(root))
-            self.assertEqual(result["acceptance_decision"], "MANUAL REVIEW")
+            self.assertEqual(result["acceptance_decision"], "MANUAL_REVIEW")
             self.assertEqual(result["quarantine_count"], 1)
             self.assertIn("C-07", (root / "out" / "transformation_quarantine.csv").read_text(encoding="utf-8"))
 
@@ -70,7 +70,7 @@ class AcceptanceTests(unittest.TestCase):
     def test_unapproved_handover_is_blocked(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result = run(root / "missing.sqlite", root / "raw", root / "out", root / "logs", "TRN_BLOCKED", "EXT_FIXTURE_001", self.handover(root, "MANUAL REVIEW"))
+            result = run(root / "missing.sqlite", root / "raw", root / "out", root / "logs", "TRN_BLOCKED", "EXT_FIXTURE_001", self.handover(root, "MANUAL_REVIEW"))
             self.assertEqual(result["error_code"], "STAGE1_NOT_APPROVED")
             self.assertFalse((root / "out").exists())
 

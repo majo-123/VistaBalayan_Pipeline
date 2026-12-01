@@ -1,0 +1,78 @@
+{
+  "status": "MANUAL_REVIEW",
+  "transformation_run_id": "TRN_LAB5_FAILED_20261128",
+  "parent_run_id": "EXT_LAB5_FAILED_20261128",
+  "batch_id": "BATCH_LAB5_FAILED_20261128",
+  "batch_window": {
+    "start": null,
+    "end": null
+  },
+  "record_counts": {
+    "establishments": 1,
+    "visitor_reports": 0,
+    "accommodation_reports": 0,
+    "room_occupancy_details": 0
+  },
+  "records_received": 10,
+  "records_rejected": 9,
+  "files": {
+    "establishments": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/establishments_transformed.csv",
+      "sha256": "eb94c480e7af9826e037d87234824fb5a7430942b55c1b91b17fd0e2a7a2e6a7",
+      "records": 1
+    },
+    "visitor_reports": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/visitor_reports_transformed.csv",
+      "sha256": "1e519d0fdc2c9f7dbe262b873879736e1c184725a3ae6b9198b8219ae67fd9ae",
+      "records": 0
+    },
+    "accommodation_reports": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/accommodation_reports_transformed.csv",
+      "sha256": "57738fb9ea4667109a2f1cb8e2e86c2ee32c99b433cfd8cb52063dbfcd354e48",
+      "records": 0
+    },
+    "room_occupancy_details": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/room_occupancy_details_transformed.csv",
+      "sha256": "a7b3c80ea48dd144f63cebc202caf66e1f65196ac60f4e4d0166a178e594754d",
+      "records": 0
+    },
+    "visitor_reports_enriched": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/visitor_reports_enriched.csv",
+      "sha256": "abd7a24fa370832011ee3e311472327d10d10d2a89e93177cad54e605dd30d74",
+      "records": 0
+    },
+    "accommodation_reports_enriched": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/accommodation_reports_enriched.csv",
+      "sha256": "abd7a24fa370832011ee3e311472327d10d10d2a89e93177cad54e605dd30d74",
+      "records": 0
+    },
+    "monthly_visitors": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/monthly_visitors.csv",
+      "sha256": "fdf0fa0cc52edcb00a40faf9659c09600d77ff1a93bf20a62736605208173935",
+      "records": 0
+    },
+    "monthly_occupancy": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/monthly_occupancy.csv",
+      "sha256": "f6834a626b06711652a141b23466eacc43b6a610f45f46e1d8081f7d5056dd28",
+      "records": 0
+    },
+    "dim_establishments": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/dim_establishments.csv",
+      "sha256": "b3331ba268ab1ba11921ee1bafabf023a4d7e937b3677725b2f7a9e6c2699fdf",
+      "records": 1
+    },
+    "fact_visitor_reports": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/fact_visitor_reports.csv",
+      "sha256": "d7c81f44987005d3320e850e662b5a940338cbe98207f3ca4d0adb1c983fcfba",
+      "records": 0
+    },
+    "fact_accommodation_reports": {
+      "path": "/opt/data/VistaBalayan_Pipeline_OptionB/datasets/failed/transformed/fact_accommodation_reports.csv",
+      "sha256": "655b2c7959a12bbf276f020131a341bd2995e8bf2f844cd411fa9b34759a9671",
+      "records": 0
+    }
+  },
+  "rules_version": "stage2-v1",
+  "acceptance_decision": "MANUAL_REVIEW",
+  "acceptance_owner": "Transformation pipeline; manual decisions require an authorized data-quality reviewer"
+}

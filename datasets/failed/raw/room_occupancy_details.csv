@@ -1,3 +1,4 @@
-id,accommodation_report_id,room_type,number_of_rooms,occupied_rooms
-room-101,acc-101,Standard,8,9
-room-102,acc-999,Deluxe,4,1
+id,accommodation_report_id,room_type,room_code,number_of_rooms,occupied_rooms,check_ins,guest_nights,is_rent_mode,short_stay_check_ins,room_usage_count
+77777777-7777-4777-8777-777777777777,55555555-5555-4555-8555-555555555555,deluxe,D01,10,8,12,20,false,2,8
+88888888-8888-4888-8888-888888888888,55555555-5555-4555-8555-555555555555,standard,S01,10,7,12,18,false,3,7
+99999999-9999-4999-8999-999999999999,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,standard,S02,12,6,9,14,false,2,6

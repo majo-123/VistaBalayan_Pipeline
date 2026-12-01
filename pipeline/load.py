@@ -13,7 +13,6 @@ import json
 import sqlite3
 import sys
 import time
-from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -70,17 +69,6 @@ def create_schema(conn: sqlite3.Connection) -> None:
     CREATE TABLE IF NOT EXISTS rejected_records (
       rejection_id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, batch_id TEXT NOT NULL,
       table_name TEXT NOT NULL, source_record_id TEXT, reason TEXT NOT NULL, rejected_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS performance_summary (
-      summary_id INTEGER PRIMARY KEY AUTOINCREMENT,
-      batch_id TEXT NOT NULL,
-      metric_name TEXT NOT NULL,
-      report_year TEXT NOT NULL,
-      report_month TEXT NOT NULL,
-      establishment_id TEXT,
-      metric_value REAL NOT NULL,
-      calculated_at TEXT NOT NULL,
-      UNIQUE(batch_id, metric_name)
     );
     """)
     definitions = {
@@ -160,46 +148,6 @@ def post_load_checks(conn: sqlite3.Connection, data: dict[str, list[dict[str, st
     return checks
 
 
-def _month(row: dict[str, str]) -> tuple[str, str]:
-    year = str(row.get("report_year", "")).strip()
-    month = str(row.get("report_month", "")).strip().zfill(2)
-    if not year or not month or month == "00":
-        parts = str(row.get("report_date", ""))[:7].split("-")
-        year, month = (parts + ["", ""])[:2]
-    return year, month
-
-
-def calculate_performance_summary(data: dict[str, list[dict[str, str]]]) -> list[dict[str, Any]]:
-    """Calculate global best-month metrics from transformed measures."""
-    visitors: dict[tuple[str, str], float] = defaultdict(float)
-    total_rooms: dict[tuple[str, str], float] = defaultdict(float)
-    occupied_rooms: dict[tuple[str, str], float] = defaultdict(float)
-    for row in data.get("visitor_reports", []):
-        visitors[_month(row)] += float(row.get("total_visitors") or row.get("calculated_total_visitors") or 0)
-    for row in data.get("accommodation_reports", []):
-        key = _month(row)
-        total_rooms[key] += float(row.get("total_rooms") or 0)
-        occupied_rooms[key] += float(row.get("occupied_rooms") or 0)
-
-    summary: list[dict[str, Any]] = []
-    if visitors:
-        key, value = sorted(visitors.items(), key=lambda item: (-item[1], item[0]))[0]
-        summary.append({"metric_name": "best_month_by_visitors", "report_year": key[0], "report_month": key[1], "establishment_id": None, "metric_value": value})
-    rates = {key: occupied_rooms[key] / rooms * 100 for key, rooms in total_rooms.items() if rooms}
-    if rates:
-        key, value = sorted(rates.items(), key=lambda item: (-item[1], item[0]))[0]
-        summary.append({"metric_name": "best_month_by_occupancy", "report_year": key[0], "report_month": key[1], "establishment_id": None, "metric_value": value})
-    return summary
-
-
-def persist_performance_summary(conn: sqlite3.Connection, batch_id: str, summary: list[dict[str, Any]]) -> None:
-    for item in summary:
-        conn.execute(
-            "INSERT INTO performance_summary(batch_id, metric_name, report_year, report_month, establishment_id, metric_value, calculated_at) VALUES(?,?,?,?,?,?,?)",
-            (batch_id, item["metric_name"], item["report_year"], item["report_month"], item["establishment_id"], item["metric_value"], now()),
-        )
-
-
 def load(input_dir: Path, handover_path: Path, target: Path, log_dir: Path, run_id: str | None = None) -> dict[str, Any]:
     started = time.time(); start_ts = now(); run_id = run_id or "LOAD_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     result: dict[str, Any] = {"run_id": run_id, "load_start_ts": start_ts, "status": "FAILED", "pre_load_result": "FAIL", "post_load_result": "NOT_RUN", "tables": [], "errors": []}
@@ -224,8 +172,6 @@ def load(input_dir: Path, handover_path: Path, target: Path, log_dir: Path, run_
         if any(check["status"] == "FAIL" for check in result["post_load_checks"]):
             raise ValueError("post-load reconciliation failed")
         result["post_load_result"] = "PASS"
-        result["performance_summary"] = calculate_performance_summary(data)
-        persist_performance_summary(conn, handover["batch_id"], result["performance_summary"])
         result.update({"records_received": received, "records_inserted": inserted, "records_updated": updated, "records_rejected": 0})
         result["status"] = "SUCCESS"
         result["acceptance_decision"] = "APPROVED"

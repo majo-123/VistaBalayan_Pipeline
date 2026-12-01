@@ -428,7 +428,7 @@ def write_handover_manifest(output_dir: Path, result: dict[str, Any]) -> Path:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         files[dataset] = {"path": str(path), "sha256": digest, "records": result["business_outputs"][dataset]}
     manifest = {
-        "status": "APPROVED" if result["acceptance_decision"] == "APPROVED FOR LOAD" else result["acceptance_decision"],
+        "status": "APPROVED" if result["acceptance_decision"] == "APPROVED" else result["acceptance_decision"],
         "transformation_run_id": result["run_id"],
         "parent_run_id": result["parent_run_id"],
         "batch_id": result["batch_id"],
@@ -782,7 +782,7 @@ def validate_outputs(transformed: dict[str, list[dict[str, Any]]], quarantine_ro
     rejection_rate = (len(quarantine_rows) / total_read * 100) if total_read else 0
     checks["rejection_rate"] = "PASS" if rejection_rate <= MAX_REJECTION_RATE_PERCENT else "WARNING"
     overall = "FAIL" if critical_failures else ("WARNING" if rejection_rate > MAX_REJECTION_RATE_PERCENT else "PASS")
-    acceptance = {"PASS": "APPROVED FOR LOAD", "WARNING": "MANUAL REVIEW", "FAIL": "REJECTED"}[overall]
+    acceptance = {"PASS": "APPROVED", "WARNING": "MANUAL_REVIEW", "FAIL": "REJECTED"}[overall]
     severities = {
         name: ("NON_CRITICAL" if name == "rejection_rate" and status == "WARNING" else "CRITICAL")
         for name, status in checks.items()

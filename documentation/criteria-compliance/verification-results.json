@@ -1,0 +1,46 @@
+{
+  "documentation_policy": "Original contributor-owned extraction, transformation, and load documentation restored unchanged from source/HEAD.",
+  "tests": {
+    "command": "python -m unittest discover -s test -p test_*.py",
+    "result": "PASS",
+    "tests_run": 42
+  },
+  "compile": {
+    "command": "python -m compileall -q main.py pipeline test",
+    "result": "PASS"
+  },
+  "format": {
+    "command": "git diff --check",
+    "result": "PASS"
+  },
+  "source_schema": {
+    "command": "python main.py validate-source-schema --raw-dir datasets/success/raw",
+    "result": "PASS",
+    "issues": []
+  },
+  "transform_success": {
+    "result": "PASS",
+    "acceptance_decision": "APPROVED",
+    "records_read": 9,
+    "records_rejected": 0
+  },
+  "transform_invalid_fixture": {
+    "result": "EXPECTED_MANUAL_REVIEW",
+    "acceptance_decision": "MANUAL_REVIEW",
+    "rejection_rate_percent": 90.0,
+    "records_rejected": 9
+  },
+  "load_success": {
+    "result": "SUCCESS",
+    "acceptance_decision": "APPROVED",
+    "pre_load_result": "PASS",
+    "post_load_result": "PASS",
+    "records_received": 9,
+    "records_inserted": 9
+  },
+  "protected_documentation_files": [
+    "documentation/extraction/data-extraction.md",
+    "documentation/transformation/data-transformation.md",
+    "documentation/load/data-load.md"
+  ]
+}

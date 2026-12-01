@@ -119,7 +119,7 @@ def command_all(args: argparse.Namespace) -> dict:
 def add_common_paths(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", default=Path("pipeline/pipeline_config.json"), type=Path)
     parser.add_argument("--raw-dir", default=Path("pipeline/raw"), type=Path)
-    parser.add_argument("--sqlite-output", default=Path("pipeline/processed/vistabalayan_staging.sqlite"), type=Path)
+    parser.add_argument("--sqlite-output", "--sqlite-path", dest="sqlite_output", default=Path("pipeline/processed/vistabalayan_staging.sqlite"), type=Path)
     parser.add_argument("--log-dir", default=Path("documentation/logs"), type=Path)
 
 
@@ -157,7 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     transform_parser = subparsers.add_parser("transform", help="Transform the local Stage 1 handover")
     add_common_paths(transform_parser)
-    transform_parser.add_argument("--transform-output", default=Path("pipeline/transformed"), type=Path)
+    transform_parser.add_argument("--transform-output", "--output-dir", dest="transform_output", default=Path("pipeline/transformed"), type=Path)
     transform_parser.add_argument("--run-id")
     transform_parser.add_argument("--parent-run-id", required=True, help="Actual Stage 1 extraction run ID")
     transform_parser.add_argument("--stage1-results", default=Path("documentation/transformation/stage1-handover.md"), type=Path)
