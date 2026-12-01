@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from pipeline.database import DEFAULT_TABLES, create_client
@@ -19,6 +20,8 @@ from pipeline.extract import export_all_tables
 from pipeline.staging import run as build_sqlite
 from pipeline.validate import validate_sqlite
 from pipeline.transform import run as transform_stage
+from pipeline.extraction_state import load_watermark, save_watermark
+from pipeline.source_schema import validate_source_contract
 
 
 def command_test_connection(args: argparse.Namespace) -> dict:
@@ -29,13 +32,32 @@ def command_test_connection(args: argparse.Namespace) -> dict:
 def command_extract_csv(args: argparse.Namespace) -> dict:
     client = create_client(args.env)
     tables = tuple(args.tables) if args.tables else DEFAULT_TABLES
-    return export_all_tables(
+    window_start = args.window_start
+    if args.watermark_file and args.window_column and not window_start:
+        window_start = load_watermark(args.watermark_file, tables[0], args.window_column)
+    result = export_all_tables(
         client=client,
         output_dir=args.output_dir,
         tables=tables,
         batch_size=args.batch_size,
         log_dir=args.log_dir,
+        window_column=args.window_column,
+        window_start=window_start,
+        window_end=args.window_end,
+        strict_uuid=args.strict_uuid,
     )
+    if args.source_schema and args.source_constraints:
+        contract = validate_source_contract(args.output_dir, args.source_schema, args.source_constraints)
+        result["source_contract"] = contract
+        if contract["status"] != "PASS":
+            result["overall_status"] = "FAIL"
+            result.setdefault("issues", []).extend(contract["issues"])
+    result["pipeline_run_id"] = "EXT_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    if result["overall_status"] == "PASS" and args.watermark_file and args.window_column and args.window_end:
+        for table in tables:
+            save_watermark(args.watermark_file, table, args.window_column, args.window_end, result["pipeline_run_id"])
+        result["watermark_state"] = str(args.watermark_file)
+    return result
 
 
 def command_build_sqlite(args: argparse.Namespace) -> dict:
@@ -58,6 +80,10 @@ def command_transform(args: argparse.Namespace) -> dict:
     )
 
 
+def command_validate_source_schema(args: argparse.Namespace) -> dict:
+    return validate_source_contract(args.raw_dir, args.schema, args.constraints)
+
+
 def command_all(args: argparse.Namespace) -> dict:
     client = create_client(args.env)
     extraction = export_all_tables(
@@ -66,6 +92,9 @@ def command_all(args: argparse.Namespace) -> dict:
         tables=tuple(args.tables) if args.tables else DEFAULT_TABLES,
         batch_size=args.batch_size,
         log_dir=args.log_dir,
+        window_column=args.window_column,
+        window_start=args.window_start,
+        window_end=args.window_end,
     )
     if extraction["overall_status"] != "PASS":
         return {"overall_status": "FAIL", "stage": "extract_csv", "extraction": extraction}
@@ -103,6 +132,13 @@ def build_parser() -> argparse.ArgumentParser:
     extract_parser.add_argument("--output-dir", default=Path("pipeline/raw"), type=Path)
     extract_parser.add_argument("--log-dir", default=Path("documentation/logs"), type=Path)
     extract_parser.add_argument("--batch-size", type=int)
+    extract_parser.add_argument("--window-column", help="Source date/timestamp column for incremental extraction")
+    extract_parser.add_argument("--window-start", help="Inclusive extraction-window value")
+    extract_parser.add_argument("--window-end", help="Exclusive extraction-window value")
+    extract_parser.add_argument("--watermark-file", type=Path, help="JSON state file for the last successful window")
+    extract_parser.add_argument("--strict-uuid", action="store_true", help="Reject non-UUID primary keys in the live source")
+    extract_parser.add_argument("--source-schema", type=Path, help="Verified PostgreSQL schema CSV for post-extraction validation")
+    extract_parser.add_argument("--source-constraints", type=Path, help="Verified PostgreSQL constraints CSV for post-extraction validation")
     extract_parser.add_argument("--tables", nargs="*")
     extract_parser.set_defaults(func=command_extract_csv)
 
@@ -122,9 +158,18 @@ def build_parser() -> argparse.ArgumentParser:
     transform_parser.add_argument("--stage1-results", default=Path("documentation/transformation/stage1-handover.md"), type=Path)
     transform_parser.set_defaults(log_dir=Path("documentation/transformation/logs"), func=command_transform)
 
+    schema_parser = subparsers.add_parser("validate-source-schema", help="Validate extracted CSVs against the PostgreSQL schema snapshot")
+    schema_parser.add_argument("--raw-dir", default=Path("pipeline/raw"), type=Path)
+    schema_parser.add_argument("--schema", default=Path("documentation/source_schema.csv"), type=Path)
+    schema_parser.add_argument("--constraints", default=Path("documentation/source_constraints.csv"), type=Path)
+    schema_parser.set_defaults(func=command_validate_source_schema)
+
     all_parser = subparsers.add_parser("all", help="Run test/extract/build/validate pipeline")
     all_parser.add_argument("--env", default=Path(".env"), type=Path)
     all_parser.add_argument("--batch-size", type=int)
+    all_parser.add_argument("--window-column", help="Source date/timestamp column for incremental extraction")
+    all_parser.add_argument("--window-start", help="Inclusive extraction-window value")
+    all_parser.add_argument("--window-end", help="Exclusive extraction-window value")
     all_parser.add_argument("--tables", nargs="*")
     add_common_paths(all_parser)
     all_parser.set_defaults(func=command_all)
@@ -137,7 +182,7 @@ def main() -> int:
     args = parser.parse_args()
     result = args.func(args)
     print(json.dumps(result, indent=2))
-    return 0 if result.get("overall_status", result.get("status")) == "PASS" else 1
+    return 0 if result.get("overall_status", result.get("status")) in {"PASS", "SUCCESS"} else 1
 
 
 if __name__ == "__main__":

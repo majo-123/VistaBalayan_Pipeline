@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .business import enrich_reports, monthly_occupancy, monthly_visitors
+
 DATASETS = (
     "establishments",
     "visitor_reports",
@@ -26,6 +28,26 @@ OUTPUT_COLUMNS = {
     "room_occupancy_details": ("room_occupancy_detail_id", "accommodation_report_id"),
 }
 QUARANTINE_FILENAME = "transformation_quarantine.csv"
+QUARANTINE_TABLE_FILENAME = "transformation_quarantine.sqlite"
+BUSINESS_OUTPUT_FILENAMES = {
+    "visitor_reports_enriched": "visitor_reports_enriched.csv",
+    "accommodation_reports_enriched": "accommodation_reports_enriched.csv",
+    "monthly_visitors": "monthly_visitors.csv",
+    "monthly_occupancy": "monthly_occupancy.csv",
+    "dim_establishments": "dim_establishments.csv",
+    "fact_visitor_reports": "fact_visitor_reports.csv",
+    "fact_accommodation_reports": "fact_accommodation_reports.csv",
+}
+BUSINESS_OUTPUT_COLUMNS = {
+    "visitor_reports_enriched": ("id", "establishment_id", "establishment_name", "establishment_type"),
+    "accommodation_reports_enriched": ("id", "establishment_id", "establishment_name", "establishment_type"),
+    "monthly_visitors": ("report_year", "report_month", "establishment_id", "monthly_visitors"),
+    "monthly_occupancy": ("report_year", "report_month", "establishment_id", "monthly_occupied_rooms", "monthly_total_rooms", "monthly_occupancy_rate"),
+    "dim_establishments": ("establishment_sk", "establishment_id", "establishment_name", "establishment_type"),
+    "fact_visitor_reports": ("visitor_report_sk", "establishment_sk", "visitor_report_id", "report_date"),
+    "fact_accommodation_reports": ("accommodation_report_sk", "establishment_sk", "accommodation_report_id", "report_date"),
+}
+GENERATED_OUTPUT_FILENAMES = (*OUTPUT_FILENAMES.values(), *BUSINESS_OUTPUT_FILENAMES.values(), QUARANTINE_FILENAME, QUARANTINE_TABLE_FILENAME, "handover.json")
 MAX_REJECTION_RATE_PERCENT = 1
 PRIMARY_KEYS = {
     "establishments": "id",
@@ -43,6 +65,48 @@ PARENT_KEYS = {
     "visitor_reports": ("establishment_id", "establishments", "id"),
     "accommodation_reports": ("establishment_id", "establishments", "id"),
     "room_occupancy_details": ("accommodation_report_id", "accommodation_reports", "id"),
+}
+MISSING_RULES = {
+    "establishments": "C-02",
+    "visitor_reports": "C-06",
+    "accommodation_reports": "C-10",
+    "room_occupancy_details": "C-14",
+}
+ORPHAN_RULES = {
+    "visitor_reports": "C-09",
+    "accommodation_reports": "C-13",
+    "room_occupancy_details": "C-14",
+}
+DATE_RULES = {"visitor_reports": "C-06", "accommodation_reports": "C-10"}
+NUMERIC_RULES = {
+    "visitor_reports": "C-07",
+    "accommodation_reports": "C-11",
+    "room_occupancy_details": "C-15",
+}
+CATEGORY_FIELDS = {"type", "room_type", "residence_category", "status"}
+REFERENCE_MAPPINGS = {
+    "type": {
+        "accommodation establishment": "ACCOMMODATION_ESTABLISHMENT",
+        "farm resort": "FARM_RESORT",
+        "hotel": "HOTEL",
+        "inn": "INN",
+        "lodge": "LODGE",
+        "residence": "RESIDENCE",
+        "resort": "RESORT",
+        "swimming pool": "SWIMMING_POOL",
+    },
+    "status": {"active": "ACTIVE", "inactive": "INACTIVE", "submitted": "SUBMITTED"},
+    "residence_category": {
+        "foreign": "FOREIGN",
+        "other_province": "OTHER_PROVINCE",
+        "this_province": "THIS_PROVINCE",
+    },
+    "room_type": {
+        "std": "STANDARD",
+        "standard": "STANDARD",
+        "d": "DELUXE",
+        "historical aggregate": "HISTORICAL_AGGREGATE",
+    },
 }
 
 
@@ -170,17 +234,25 @@ def profile(rows: list[dict[str, Any]], dataset: str) -> dict[str, Any]:
     blank_required = {field: 0 for field in REQUIRED[dataset]}
     invalid_dates = 0
     invalid_numeric = {field: 0 for field in sorted(NUMERIC_FIELDS)}
+    issue_samples: dict[str, list[str]] = {}
     whitespace_values = 0
     whitespace_by_field: dict[str, int] = {}
     for row in normalized:
         value = str(row.get(key, "") or "").strip()
         if value and value in seen:
             duplicates += 1
+            issue_samples.setdefault("duplicate_primary_key", [])
+            if len(issue_samples["duplicate_primary_key"]) < 3:
+                issue_samples["duplicate_primary_key"].append(value)
         if value:
             seen.add(value)
         for field in REQUIRED[dataset]:
             if not str(row.get(field, "") or "").strip():
                 blank_required[field] += 1
+                sample_key = f"blank_required:{field}"
+                issue_samples.setdefault(sample_key, [])
+                if len(issue_samples[sample_key]) < 3:
+                    issue_samples[sample_key].append(str(row.get(key, "")))
         for field, raw_value in row.items():
             if isinstance(raw_value, str) and raw_value != raw_value.strip():
                 whitespace_values += 1
@@ -188,8 +260,14 @@ def profile(rows: list[dict[str, Any]], dataset: str) -> dict[str, Any]:
             if field in NUMERIC_FIELDS and str(raw_value or "").strip():
                 if parse_nonnegative_int(raw_value) is None:
                     invalid_numeric[field] += 1
+                    issue_samples.setdefault(f"invalid_numeric:{field}", [])
+                    if len(issue_samples[f"invalid_numeric:{field}"]) < 3:
+                        issue_samples[f"invalid_numeric:{field}"].append(str(raw_value))
         if "report_date" in row and str(row.get("report_date") or "").strip() and parse_date(row.get("report_date")) is None:
             invalid_dates += 1
+            issue_samples.setdefault("invalid_date:report_date", [])
+            if len(issue_samples["invalid_date:report_date"]) < 3:
+                issue_samples["invalid_date:report_date"].append(str(row.get("report_date")))
     return {
         "records_read": len(rows),
         "columns": sorted({snake(k) for row in rows for k in row}),
@@ -199,6 +277,12 @@ def profile(rows: list[dict[str, Any]], dataset: str) -> dict[str, Any]:
         "invalid_numeric_counts": {k: v for k, v in invalid_numeric.items() if v},
         "whitespace_value_count": whitespace_values,
         "whitespace_value_counts": whitespace_by_field,
+        "issue_samples": issue_samples,
+        "affected_percent": {
+            "blank_required": {k: round(v / len(rows) * 100, 4) if rows else 0 for k, v in blank_required.items()},
+            "invalid_report_date": round(invalid_dates / len(rows) * 100, 4) if rows else 0,
+            "whitespace": round(whitespace_values / len(rows) * 100, 4) if rows else 0,
+        },
         "status_values": sorted({str(row.get("status", "")).strip() for row in normalized if str(row.get("status", "")).strip()}),
         "type_values": sorted({str(row.get("type", "")).strip() for row in normalized if str(row.get("type", "")).strip()}),
     }
@@ -234,6 +318,7 @@ def transform_rows(rows: list[dict[str, Any]], dataset: str, run_id: str, batch_
     output: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
     modified = 0
+    rules_applied: dict[str, int] = {}
     key = PRIMARY_KEYS[dataset]
     seen: set[str] = set()
     for source in rows:
@@ -244,27 +329,41 @@ def transform_rows(rows: list[dict[str, Any]], dataset: str, run_id: str, batch_
                 trimmed = value.strip()
                 changed |= trimmed != value
                 row[field] = trimmed
+                if field in CATEGORY_FIELDS and trimmed:
+                    standardized = REFERENCE_MAPPINGS.get(field, {}).get(trimmed.casefold(), trimmed.upper())
+                    changed |= standardized != trimmed
+                    row[field] = standardized
         identifier = str(row.get(key, "") or "").strip()
         if not identifier:
-            rejected.append(quarantine(run_id, batch_id, dataset, source, "C-02", f"missing required identifier: {key}"))
+            rule_id = MISSING_RULES[dataset]
+            rules_applied[rule_id] = rules_applied.get(rule_id, 0) + 1
+            rejected.append(quarantine(run_id, batch_id, dataset, source, rule_id, f"missing required identifier: {key}"))
             continue
         if identifier in seen:
-            rejected.append(quarantine(run_id, batch_id, dataset, source, "C-03", f"duplicate primary key: {key}={identifier}"))
+            rule_id = "C-04" if dataset == "establishments" else "C-05"
+            rules_applied[rule_id] = rules_applied.get(rule_id, 0) + 1
+            rejected.append(quarantine(run_id, batch_id, dataset, source, rule_id, f"duplicate primary key: {key}={identifier}"))
             continue
         seen.add(identifier)
         missing = [field for field in REQUIRED[dataset] if not str(row.get(field, "") or "").strip()]
         if missing:
-            rejected.append(quarantine(run_id, batch_id, dataset, source, "C-02", f"missing required fields: {', '.join(missing)}"))
+            rule_id = MISSING_RULES[dataset]
+            rules_applied[rule_id] = rules_applied.get(rule_id, 0) + 1
+            rejected.append(quarantine(run_id, batch_id, dataset, source, rule_id, f"missing required fields: {', '.join(missing)}"))
             continue
         if dataset in PARENT_KEYS:
             foreign_key, _, _ = PARENT_KEYS[dataset]
             if str(row.get(foreign_key, "")).strip() not in parent_values:
-                rejected.append(quarantine(run_id, batch_id, dataset, source, "C-08", f"missing parent for {foreign_key}"))
+                rule_id = ORPHAN_RULES[dataset]
+                rules_applied[rule_id] = rules_applied.get(rule_id, 0) + 1
+                rejected.append(quarantine(run_id, batch_id, dataset, source, rule_id, f"missing parent for {foreign_key}"))
                 continue
         if "report_date" in row:
             parsed = parse_date(row["report_date"])
             if parsed is None:
-                rejected.append(quarantine(run_id, batch_id, dataset, source, "C-05", "invalid report_date"))
+                rule_id = DATE_RULES[dataset]
+                rules_applied[rule_id] = rules_applied.get(rule_id, 0) + 1
+                rejected.append(quarantine(run_id, batch_id, dataset, source, rule_id, "invalid report_date"))
                 continue
             changed |= parsed != row["report_date"]
             row["report_date"] = parsed
@@ -281,12 +380,157 @@ def transform_rows(rows: list[dict[str, Any]], dataset: str, run_id: str, batch_
             changed |= str(value).strip() != str(number)
             row[field] = number
         if numeric_error_field:
-            rejected.append(quarantine(run_id, batch_id, dataset, source, "C-06", f"invalid or negative numeric measure: {numeric_error_field}"))
+            rule_id = NUMERIC_RULES[dataset]
+            rules_applied[rule_id] = rules_applied.get(rule_id, 0) + 1
+            rejected.append(quarantine(run_id, batch_id, dataset, source, rule_id, f"invalid or negative numeric measure: {numeric_error_field}"))
             continue
+        if dataset == "visitor_reports" and all(field in row and str(row[field]).strip() for field in ("male_visitors", "female_visitors", "total_visitors")):
+            calculated = int(row["male_visitors"]) + int(row["female_visitors"])
+            row["calculated_total_visitors"] = calculated
+            if calculated != int(row["total_visitors"]):
+                rules_applied["C-08"] = rules_applied.get("C-08", 0) + 1
+                rejected.append(quarantine(run_id, batch_id, dataset, source, "C-08", "total_visitors does not equal male_visitors + female_visitors"))
+                continue
+        if dataset == "accommodation_reports" and all(field in row and str(row[field]).strip() for field in ("total_rooms", "occupied_rooms")):
+            if int(row["occupied_rooms"]) > int(row["total_rooms"]):
+                rules_applied["C-12"] = rules_applied.get("C-12", 0) + 1
+                rejected.append(quarantine(run_id, batch_id, dataset, source, "C-12", "occupied_rooms exceeds total_rooms"))
+                continue
+            total = int(row["total_rooms"])
+            row["occupancy_rate"] = round(int(row["occupied_rooms"]) / total * 100, 4) if total else None
+        if dataset == "room_occupancy_details" and all(field in row and str(row[field]).strip() for field in ("number_of_rooms", "occupied_rooms")):
+            if int(row["occupied_rooms"]) > int(row["number_of_rooms"]):
+                rules_applied["C-16"] = rules_applied.get("C-16", 0) + 1
+                rejected.append(quarantine(run_id, batch_id, dataset, source, "C-16", "occupied_rooms exceeds number_of_rooms"))
+                continue
+            total = int(row["number_of_rooms"])
+            row["room_type_occupancy_rate"] = round(int(row["occupied_rooms"]) / total * 100, 4) if total else None
         if changed:
             modified += 1
         output.append(row)
-    return output, rejected, {"records_output": len(output), "records_rejected": len(rejected), "records_modified": modified}
+    return output, rejected, {
+        "records_output": len(output),
+        "records_rejected": len(rejected),
+        "records_modified": modified,
+        "rules_applied": rules_applied,
+    }
+
+
+def write_handover_manifest(output_dir: Path, result: dict[str, Any]) -> Path:
+    """Write a machine-readable, file-counted transformation handover."""
+    files = {}
+    for dataset, filename in OUTPUT_FILENAMES.items():
+        path = output_dir / filename
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        files[dataset] = {"path": str(path), "sha256": digest, "records": result["datasets"][dataset]["records_output"]}
+    for dataset, filename in BUSINESS_OUTPUT_FILENAMES.items():
+        path = output_dir / filename
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        files[dataset] = {"path": str(path), "sha256": digest, "records": result["business_outputs"][dataset]}
+    manifest = {
+        "status": "APPROVED" if result["acceptance_decision"] == "APPROVED FOR LOAD" else result["acceptance_decision"],
+        "transformation_run_id": result["run_id"],
+        "parent_run_id": result["parent_run_id"],
+        "batch_id": result["batch_id"],
+        "batch_window": result["batch_window"],
+        "record_counts": {dataset: meta["records_output"] for dataset, meta in result["datasets"].items()},
+        "records_received": sum(meta["records_read"] for meta in result["datasets"].values()),
+        "records_rejected": result["quarantine_count"],
+        "files": files,
+        "rules_version": result["rules_version"],
+        "acceptance_decision": result["acceptance_decision"],
+        "acceptance_owner": "Transformation pipeline; manual decisions require an authorized data-quality reviewer",
+    }
+    path = output_dir / "handover.json"
+    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return path
+
+
+def prepare_output_directory(output_dir: Path) -> None:
+    """Remove only this stage's generated files before a deterministic rerun."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for filename in GENERATED_OUTPUT_FILENAMES:
+        path = output_dir / filename
+        if path.exists():
+            path.unlink()
+
+
+def write_quarantine_table(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Persist quarantine records in a queryable SQLite table as well as CSV."""
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(
+            """CREATE TABLE quarantine_records (
+                quarantine_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL,
+                batch_id TEXT NOT NULL,
+                source_dataset TEXT NOT NULL,
+                source_record_key TEXT,
+                original_record TEXT NOT NULL,
+                rule_id TEXT NOT NULL,
+                quarantine_reason TEXT NOT NULL,
+                quarantined_at TEXT NOT NULL
+            )"""
+        )
+        conn.executemany(
+            """INSERT INTO quarantine_records(
+                run_id, batch_id, source_dataset, source_record_key,
+                original_record, rule_id, quarantine_reason, quarantined_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            [
+                (
+                    row["run_id"], row["batch_id"], row["source_dataset"],
+                    row["source_record_key"], row["original_record"],
+                    row["rule_id"], row["quarantine_reason"], row["quarantined_at"],
+                )
+                for row in rows
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def surrogate_key(namespace: str, source_key: Any) -> int:
+    """Create a stable positive 63-bit key without replacing the source key."""
+    digest = hashlib.sha256(f"{namespace}:{source_key}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") & ((1 << 63) - 1)
+
+
+def build_dimensional_outputs(establishments: list[dict[str, Any]], visitors: list[dict[str, Any]], accommodations: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    establishment_dim = []
+    establishment_sks: dict[str, int] = {}
+    for row in establishments:
+        source_id = str(row.get("id", ""))
+        sk = surrogate_key("establishment", source_id)
+        establishment_sks[source_id] = sk
+        establishment_dim.append({
+            "establishment_sk": sk,
+            "establishment_id": source_id,
+            "establishment_name": row.get("name", ""),
+            "establishment_type": row.get("type", ""),
+        })
+    visitor_facts = []
+    for row in visitors:
+        visitor_facts.append({
+            "visitor_report_sk": surrogate_key("visitor_report", row.get("id", "")),
+            "establishment_sk": establishment_sks.get(str(row.get("establishment_id", ""))),
+            "visitor_report_id": row.get("id", ""),
+            "report_date": row.get("report_date", ""),
+        })
+    accommodation_facts = []
+    for row in accommodations:
+        accommodation_facts.append({
+            "accommodation_report_sk": surrogate_key("accommodation_report", row.get("id", "")),
+            "establishment_sk": establishment_sks.get(str(row.get("establishment_id", ""))),
+            "accommodation_report_id": row.get("id", ""),
+            "report_date": row.get("report_date", ""),
+        })
+    return {
+        "dim_establishments": establishment_dim,
+        "fact_visitor_reports": visitor_facts,
+        "fact_accommodation_reports": accommodation_facts,
+    }
 
 
 def run(sqlite_path: Path, raw_dir: Path, output_dir: Path, log_dir: Path, run_id: str | None = None,
@@ -371,11 +615,41 @@ def run(sqlite_path: Path, raw_dir: Path, output_dir: Path, log_dir: Path, run_i
     quarantine_rows.extend(rejected)
     stats[dataset] = {"records_read": len(all_rows[dataset]), **counts}
 
-    output_dir.mkdir(parents=True, exist_ok=True)
+    prepare_output_directory(output_dir)
     for dataset, rows in transformed.items():
         write_csv(output_dir / OUTPUT_FILENAMES[dataset], [contract_row(dataset, row) for row in rows], OUTPUT_COLUMNS[dataset])
     write_csv(output_dir / QUARANTINE_FILENAME, quarantine_rows)
+    write_quarantine_table(output_dir / QUARANTINE_TABLE_FILENAME, quarantine_rows)
+    enriched_visitors = enrich_reports(transformed["visitor_reports"], transformed["establishments"])
+    enriched_accommodation = enrich_reports(transformed["accommodation_reports"], transformed["establishments"])
+    business_outputs = {
+        "visitor_reports_enriched": enriched_visitors,
+        "accommodation_reports_enriched": enriched_accommodation,
+        "monthly_visitors": monthly_visitors(transformed["visitor_reports"]),
+        "monthly_occupancy": monthly_occupancy(transformed["accommodation_reports"]),
+        **build_dimensional_outputs(
+            transformed["establishments"],
+            transformed["visitor_reports"],
+            transformed["accommodation_reports"],
+        ),
+    }
+    for name, rows in business_outputs.items():
+        write_csv(output_dir / BUSINESS_OUTPUT_FILENAMES[name], rows, BUSINESS_OUTPUT_COLUMNS[name])
     validation = validate_outputs(transformed, quarantine_rows, stats, output_dir=output_dir)
+    validation["business_outputs"] = {
+        name: {"records": len(rows), "status": "PASS"}
+        for name, rows in business_outputs.items()
+    }
+    report_dates = [
+        str(row.get("report_date"))
+        for dataset in ("visitor_reports", "accommodation_reports")
+        for row in transformed[dataset]
+        if row.get("report_date")
+    ]
+    batch_window = {
+        "start": min(report_dates) if report_dates else None,
+        "end": max(report_dates) if report_dates else None,
+    }
     result = {
         "overall_status": validation["overall_status"],
         "status": "SUCCESS" if validation["overall_status"] != "FAIL" else "FAILED",
@@ -385,14 +659,18 @@ def run(sqlite_path: Path, raw_dir: Path, output_dir: Path, log_dir: Path, run_i
         "batch_id": batch_id,
         "start_timestamp": start,
         "end_timestamp": now_iso(),
+        "batch_window": batch_window,
         "profiles": profiles,
         "datasets": stats,
+        "business_outputs": {name: len(rows) for name, rows in business_outputs.items()},
         "quarantine_count": len(quarantine_rows),
         "validation": validation,
         "acceptance_decision": validation["acceptance_decision"],
         "output_dir": str(output_dir),
         "rules_version": STANDARDIZATION_RULES_VERSION,
     }
+    manifest_path = write_handover_manifest(output_dir, result)
+    result["handover_manifest"] = str(manifest_path)
     log_dir.mkdir(parents=True, exist_ok=True)
     (log_dir / f"transformation_{run_id}.json").write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
     return result
@@ -402,6 +680,23 @@ def validate_output_headers(output_dir: Path) -> dict[str, str]:
     checks: dict[str, str] = {}
     for dataset, required_columns in OUTPUT_COLUMNS.items():
         path = output_dir / OUTPUT_FILENAMES[dataset]
+        try:
+            with path.open(newline="", encoding="utf-8-sig") as handle:
+                headers = set(next(csv.reader(handle), []))
+            checks[f"{dataset}.output_headers"] = "PASS" if set(required_columns).issubset(headers) else "FAIL"
+        except (OSError, StopIteration):
+            checks[f"{dataset}.output_headers"] = "FAIL"
+    business_headers = {
+        "visitor_reports_enriched": ("id", "establishment_id", "establishment_name"),
+        "accommodation_reports_enriched": ("id", "establishment_id", "establishment_name"),
+        "monthly_visitors": ("report_year", "report_month", "establishment_id", "monthly_visitors"),
+        "monthly_occupancy": ("report_year", "report_month", "establishment_id", "monthly_occupancy_rate"),
+        "dim_establishments": ("establishment_sk", "establishment_id", "establishment_name", "establishment_type"),
+        "fact_visitor_reports": ("visitor_report_sk", "establishment_sk", "visitor_report_id", "report_date"),
+        "fact_accommodation_reports": ("accommodation_report_sk", "establishment_sk", "accommodation_report_id", "report_date"),
+    }
+    for dataset, required_columns in business_headers.items():
+        path = output_dir / BUSINESS_OUTPUT_FILENAMES[dataset]
         try:
             with path.open(newline="", encoding="utf-8-sig") as handle:
                 headers = set(next(csv.reader(handle), []))
@@ -461,9 +756,35 @@ def validate_outputs(transformed: dict[str, list[dict[str, Any]]], quarantine_ro
     checks["quarantine.accounting"] = "PASS" if not invalid_quarantine else "FAIL"
     if invalid_quarantine:
         critical_failures.append("quarantine.accounting")
+    visitor_business_ok = all(
+        not all(field in row and str(row[field]).strip() for field in ("male_visitors", "female_visitors", "total_visitors"))
+        or int(row["male_visitors"]) + int(row["female_visitors"]) == int(row["total_visitors"])
+        for row in transformed["visitor_reports"]
+    )
+    checks["visitor_reports.business_rules"] = "PASS" if visitor_business_ok else "FAIL"
+    if not visitor_business_ok:
+        critical_failures.append("visitor_reports.business_rules")
+    accommodation_business_ok = all(
+        not all(field in row and str(row[field]).strip() for field in ("total_rooms", "occupied_rooms"))
+        or int(row["occupied_rooms"]) <= int(row["total_rooms"])
+        for row in transformed["accommodation_reports"]
+    )
+    checks["accommodation_reports.business_rules"] = "PASS" if accommodation_business_ok else "FAIL"
+    if not accommodation_business_ok:
+        critical_failures.append("accommodation_reports.business_rules")
+    monthly = monthly_visitors(transformed["visitor_reports"])
+    aggregate_input = sum(int(row.get("total_visitors") or row.get("calculated_total_visitors") or 0) for row in transformed["visitor_reports"])
+    aggregate_output = sum(int(row.get("monthly_visitors") or 0) for row in monthly)
+    checks["monthly_visitors.aggregation_reconciliation"] = "PASS" if aggregate_input == aggregate_output else "FAIL"
+    if aggregate_input != aggregate_output:
+        critical_failures.append("monthly_visitors.aggregation_reconciliation")
     total_read = sum(item["records_read"] for item in stats.values())
     rejection_rate = (len(quarantine_rows) / total_read * 100) if total_read else 0
     checks["rejection_rate"] = "PASS" if rejection_rate <= MAX_REJECTION_RATE_PERCENT else "WARNING"
     overall = "FAIL" if critical_failures else ("WARNING" if rejection_rate > MAX_REJECTION_RATE_PERCENT else "PASS")
     acceptance = {"PASS": "APPROVED FOR LOAD", "WARNING": "MANUAL REVIEW", "FAIL": "REJECTED"}[overall]
-    return {"overall_status": overall, "acceptance_decision": acceptance, "checks": checks, "critical_failures": critical_failures, "rejection_rate_percent": round(rejection_rate, 4), "records_read": total_read, "records_rejected": len(quarantine_rows)}
+    severities = {
+        name: ("NON_CRITICAL" if name == "rejection_rate" and status == "WARNING" else "CRITICAL")
+        for name, status in checks.items()
+    }
+    return {"overall_status": overall, "acceptance_decision": acceptance, "checks": checks, "check_severity": severities, "critical_failures": critical_failures, "rejection_rate_percent": round(rejection_rate, 4), "records_read": total_read, "records_rejected": len(quarantine_rows)}

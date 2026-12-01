@@ -33,7 +33,7 @@ class TransformQualityTests(unittest.TestCase):
             {"id": "v1", "establishment_id": "e1", "report_date": "2026-10-22", "status": "submitted", "total_visitors": "2.5"}
         ], "visitor_reports", "TRN_TEST", "BATCH_TEST", {"e1"})
         self.assertEqual(rows, [])
-        self.assertEqual(rejected[0]["rule_id"], "C-06")
+        self.assertEqual(rejected[0]["rule_id"], "C-07")
 
 
 if __name__ == "__main__":

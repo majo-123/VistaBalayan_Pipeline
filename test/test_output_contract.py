@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pipeline.transform import OUTPUT_COLUMNS, OUTPUT_FILENAMES, validate_output_headers, validate_outputs
+from pipeline.transform import BUSINESS_OUTPUT_COLUMNS, BUSINESS_OUTPUT_FILENAMES, OUTPUT_COLUMNS, OUTPUT_FILENAMES, validate_output_headers, validate_outputs
 
 
 class OutputContractTests(unittest.TestCase):
@@ -12,6 +12,9 @@ class OutputContractTests(unittest.TestCase):
             output = Path(directory)
             for dataset, columns in OUTPUT_COLUMNS.items():
                 with (output / OUTPUT_FILENAMES[dataset]).open("w", newline="", encoding="utf-8") as handle:
+                    csv.writer(handle).writerow(columns)
+            for dataset, columns in BUSINESS_OUTPUT_COLUMNS.items():
+                with (output / BUSINESS_OUTPUT_FILENAMES[dataset]).open("w", newline="", encoding="utf-8") as handle:
                     csv.writer(handle).writerow(columns)
             self.assertEqual(set(validate_output_headers(output).values()), {"PASS"})
 

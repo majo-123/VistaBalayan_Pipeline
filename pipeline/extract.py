@@ -5,11 +5,22 @@ from __future__ import annotations
 import csv
 import json
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
 from .database import DEFAULT_TABLES, SupabaseRestClient
+
+
+# Structural extraction contract. Extraction validates structure only; it does not
+# clean business values or perform transformation.
+EXTRACTION_CONTRACT = {
+    "establishments": {"primary_key": "id", "required_columns": ("id", "name", "type", "status")},
+    "visitor_reports": {"primary_key": "id", "required_columns": ("id", "establishment_id", "report_date", "status")},
+    "accommodation_reports": {"primary_key": "id", "required_columns": ("id", "establishment_id", "report_date", "status")},
+    "room_occupancy_details": {"primary_key": "id", "required_columns": ("id", "accommodation_report_id")},
+}
 
 
 def increase_csv_field_limit() -> None:
@@ -30,7 +41,15 @@ increase_csv_field_limit()
 class BatchClient(Protocol):
     config: Any
 
-    def fetch_rows(self, table: str, offset: int = 0, limit: int | None = None) -> list[dict[str, Any]]:
+    def fetch_rows(
+        self,
+        table: str,
+        offset: int = 0,
+        limit: int | None = None,
+        window_column: str | None = None,
+        window_start: str | None = None,
+        window_end: str | None = None,
+    ) -> list[dict[str, Any]]:
         ...
 
 
@@ -80,16 +99,74 @@ def write_csv(path: Path, columns: list[str], rows: list[dict[str, str]]) -> Non
         writer.writerows(rows)
 
 
-def export_table_to_csv(client: BatchClient, table: str, output_dir: Path, batch_size: int | None = None) -> dict[str, Any]:
+def validate_extracted_rows(table: str, columns: list[str], rows: list[dict[str, str]], strict_uuid: bool = False) -> dict[str, Any]:
+    """Validate structural extraction criteria before accepting a CSV handover."""
+    contract = EXTRACTION_CONTRACT.get(table, {})
+    required = tuple(contract.get("required_columns", ()))
+    missing_columns = [column for column in required if column not in columns]
+    primary_key = contract.get("primary_key")
+    keys = [str(row.get(primary_key, "")).strip() for row in rows] if primary_key else []
+    blank_keys = sum(1 for key in keys if not key)
+    duplicates = len(keys) - len({key for key in keys if key})
+    invalid_uuid_count = 0
+    if strict_uuid:
+        for key in keys:
+            try:
+                uuid.UUID(key)
+            except (ValueError, AttributeError):
+                invalid_uuid_count += 1
+    issues: list[dict[str, Any]] = []
+    if missing_columns:
+        issues.append({"check": "required_columns", "details": missing_columns, "severity": "FAIL"})
+    if blank_keys:
+        issues.append({"check": "primary_key_presence", "details": blank_keys, "severity": "FAIL"})
+    if duplicates:
+        issues.append({"check": "primary_key_uniqueness", "details": duplicates, "severity": "FAIL"})
+    if invalid_uuid_count:
+        issues.append({"check": "primary_key_uuid_format", "details": invalid_uuid_count, "severity": "FAIL"})
+    return {
+        "required_columns": list(required),
+        "missing_columns": missing_columns,
+        "primary_key": primary_key,
+        "blank_primary_key_count": blank_keys,
+        "duplicate_primary_key_count": duplicates,
+        "invalid_uuid_count": invalid_uuid_count,
+        "validation_result": "FAIL" if issues else "PASS",
+        "validation_issues": issues,
+    }
+
+
+def export_table_to_csv(
+    client: BatchClient,
+    table: str,
+    output_dir: Path,
+    batch_size: int | None = None,
+    window_column: str | None = None,
+    window_start: str | None = None,
+    window_end: str | None = None,
+    strict_uuid: bool = False,
+) -> dict[str, Any]:
     """Extract one Supabase table in batches and save it as a CSV file."""
 
+    started_at = utc_now()
     effective_batch_size = batch_size or int(getattr(client.config, "batch_size", 1000))
     offset = 0
     raw_rows: list[dict[str, Any]] = []
     batches = 0
 
     while True:
-        batch = client.fetch_rows(table, offset=offset, limit=effective_batch_size)
+        try:
+            batch = client.fetch_rows(
+                table,
+                offset=offset,
+                limit=effective_batch_size,
+                window_column=window_column,
+                window_start=window_start,
+                window_end=window_end,
+            )
+        except TypeError:
+            # Preserve compatibility with small test clients and older adapters.
+            batch = client.fetch_rows(table, offset=offset, limit=effective_batch_size)
         if not batch:
             break
         raw_rows.extend(batch)
@@ -99,15 +176,26 @@ def export_table_to_csv(client: BatchClient, table: str, output_dir: Path, batch
         offset += effective_batch_size
 
     columns, rows = normalize_rows(raw_rows)
+    validation = validate_extracted_rows(table, columns, rows, strict_uuid=strict_uuid)
     output_path = output_dir / f"{table}.csv"
     write_csv(output_path, columns, rows)
     return {
         "table": table,
-        "status": "PASS",
+        "status": "PASS" if validation["validation_result"] == "PASS" else "FAIL",
+        "extraction_start_ts": started_at,
+        "extraction_end_ts": utc_now(),
+        "records_read": len(raw_rows),
         "output_csv": str(output_path),
         "records_extracted": len(rows),
+        "records_rejected": validation["blank_primary_key_count"] + validation["duplicate_primary_key_count"],
         "columns": columns,
         "batches": batches,
+        "extraction_window": {
+            "column": window_column,
+            "start": window_start,
+            "end": window_end,
+        },
+        **validation,
     }
 
 
@@ -117,6 +205,10 @@ def export_all_tables(
     tables: tuple[str, ...] = DEFAULT_TABLES,
     batch_size: int | None = None,
     log_dir: Path = Path("documentation/logs"),
+    window_column: str | None = None,
+    window_start: str | None = None,
+    window_end: str | None = None,
+    strict_uuid: bool = False,
 ) -> dict[str, Any]:
     """Extract all Stage 1 source tables from Supabase into local CSV files."""
 
@@ -129,9 +221,31 @@ def export_all_tables(
     }
     for table in tables:
         try:
-            result["tables"][table] = export_table_to_csv(client, table, output_dir, batch_size)
+            table_result = export_table_to_csv(
+                client,
+                table,
+                output_dir,
+                batch_size,
+                window_column,
+                window_start,
+                window_end,
+                strict_uuid,
+            )
+            result["tables"][table] = table_result
+            if table_result["status"] != "PASS":
+                result["issues"].extend(table_result.get("validation_issues", []))
         except Exception as exc:  # noqa: BLE001 - keep extracting other tables and log exact failure.
-            result["tables"][table] = {"table": table, "status": "FAIL", "error": str(exc)}
+            result["tables"][table] = {
+                "table": table,
+                "status": "FAIL",
+                "error_code": "EXTRACT_EXCEPTION",
+                "error_message": str(exc),
+                "extraction_start_ts": utc_now(),
+                "extraction_end_ts": utc_now(),
+                "records_read": 0,
+                "records_extracted": 0,
+                "records_rejected": 0,
+            }
             result["issues"].append({"severity": "FAIL", "table": table, "details": str(exc)})
 
     result["run_finished_at"] = utc_now()
