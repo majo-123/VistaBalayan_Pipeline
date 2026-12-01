@@ -100,10 +100,21 @@ def write_csv(path: Path, columns: list[str], rows: list[dict[str, str]]) -> Non
 
 
 def validate_extracted_rows(table: str, columns: list[str], rows: list[dict[str, str]], strict_uuid: bool = False) -> dict[str, Any]:
-    """Validate structural extraction criteria before accepting a CSV handover."""
+    """Validate structural extraction criteria before accepting a CSV handover.
+
+    Required extraction fields have a zero-tolerance completeness rule: a row
+    with a blank required value cannot be accepted as a complete handover.
+    Optional source fields remain outside this structural gate and are handled
+    by transformation rules.
+    """
     contract = EXTRACTION_CONTRACT.get(table, {})
     required = tuple(contract.get("required_columns", ()))
     missing_columns = [column for column in required if column not in columns]
+    missing_required_values = {
+        column: sum(1 for row in rows if not str(row.get(column, "") or "").strip())
+        for column in required
+        if column in columns and any(not str(row.get(column, "") or "").strip() for row in rows)
+    }
     primary_key = contract.get("primary_key")
     keys = [str(row.get(primary_key, "")).strip() for row in rows] if primary_key else []
     blank_keys = sum(1 for key in keys if not key)
@@ -122,6 +133,8 @@ def validate_extracted_rows(table: str, columns: list[str], rows: list[dict[str,
         issues.append({"check": "required_columns", "details": missing_columns, "severity": "FAIL"})
     if blank_keys:
         issues.append({"check": "primary_key_presence", "details": blank_keys, "severity": "FAIL"})
+    if missing_required_values:
+        issues.append({"check": "required_value_completeness", "details": missing_required_values, "severity": "FAIL"})
     if duplicates:
         issues.append({"check": "primary_key_uniqueness", "details": duplicates, "severity": "FAIL"})
     if invalid_uuid_count:
@@ -129,6 +142,7 @@ def validate_extracted_rows(table: str, columns: list[str], rows: list[dict[str,
     return {
         "required_columns": list(required),
         "missing_columns": missing_columns,
+        "missing_required_values": missing_required_values,
         "primary_key": primary_key,
         "blank_primary_key_count": blank_keys,
         "duplicate_primary_key_count": duplicates,

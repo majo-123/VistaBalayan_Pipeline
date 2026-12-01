@@ -1,3 +1,8 @@
+# Author: VistaBalayan ETL SQA Team
+# Date: 2026-12-01
+# Test Suite: Extraction, Transformation, and Loading
+# Description: Unit and contract tests for the VistaBalayan ETL pipeline.
+
 import unittest
 
 from pipeline.transform import parse_nonnegative_int, transform_rows
