@@ -1,0 +1,270 @@
+"""Stage 3 batch loader for approved transformed CSV handovers.
+
+The implementation uses SQLite so the pipeline is runnable in a local lab and in CI.
+A production PostgreSQL adapter can use the same validation and audit contract later.
+The loader never reads the source database; it consumes only the approved handover.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import sqlite3
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+TABLES = (
+    ("establishments", "establishments_transformed.csv", "establishment_id", None),
+    ("visitor_reports", "visitor_reports_transformed.csv", "visitor_report_id", "establishment_id"),
+    ("accommodation_reports", "accommodation_reports_transformed.csv", "accommodation_report_id", "establishment_id"),
+    ("room_occupancy_details", "room_occupancy_details_transformed.csv", "room_occupancy_detail_id", "accommodation_report_id"),
+)
+
+LOAD_COLUMNS = {
+    "establishments": ["establishment_id", "establishment_name", "establishment_type", "establishment_status"],
+    "visitor_reports": ["visitor_report_id", "establishment_id", "report_date", "report_status"],
+    "accommodation_reports": ["accommodation_report_id", "establishment_id", "report_date", "report_status"],
+    "room_occupancy_details": ["room_occupancy_detail_id", "accommodation_report_id"],
+}
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def read_handover(path: Path) -> dict[str, Any]:
+    with path.open(encoding="utf-8") as fh:
+        data = json.load(fh)
+    required = ("status", "transformation_run_id", "batch_id", "record_counts")
+    missing = [key for key in required if not data.get(key)]
+    if missing:
+        raise ValueError(f"handover missing required fields: {', '.join(missing)}")
+    if str(data["status"]).upper() != "APPROVED":
+        raise ValueError(f"handover status is {data['status']}; expected APPROVED")
+    return data
+
+
+def read_csv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        if not reader.fieldnames:
+            raise ValueError(f"missing CSV header: {path}")
+        return list(reader.fieldnames), [dict(row) for row in reader]
+
+
+def create_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS load_log (
+      run_id TEXT PRIMARY KEY, transformation_run_id TEXT NOT NULL, batch_id TEXT NOT NULL UNIQUE,
+      batch_window TEXT, status TEXT NOT NULL, pre_load_result TEXT, post_load_result TEXT,
+      records_received INTEGER NOT NULL DEFAULT 0, records_inserted INTEGER NOT NULL DEFAULT 0,
+      records_updated INTEGER NOT NULL DEFAULT 0, records_rejected INTEGER NOT NULL DEFAULT 0,
+      load_start_ts TEXT NOT NULL, load_end_ts TEXT, load_duration_sec REAL,
+      load_code_version TEXT NOT NULL, error_code TEXT, error_message TEXT, validation_json TEXT
+    );
+    CREATE TABLE IF NOT EXISTS rejected_records (
+      rejection_id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, batch_id TEXT NOT NULL,
+      table_name TEXT NOT NULL, source_record_id TEXT, reason TEXT NOT NULL, rejected_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS performance_summary (
+      summary_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id TEXT NOT NULL,
+      metric_name TEXT NOT NULL,
+      report_year TEXT NOT NULL,
+      report_month TEXT NOT NULL,
+      establishment_id TEXT,
+      metric_value REAL NOT NULL,
+      calculated_at TEXT NOT NULL,
+      UNIQUE(batch_id, metric_name)
+    );
+    """)
+    definitions = {
+      "establishments": "establishment_id TEXT PRIMARY KEY, establishment_name TEXT, establishment_type TEXT, establishment_status TEXT, batch_id TEXT NOT NULL",
+      "visitor_reports": "visitor_report_id TEXT PRIMARY KEY, establishment_id TEXT, report_date TEXT, report_status TEXT, batch_id TEXT NOT NULL",
+      "accommodation_reports": "accommodation_report_id TEXT PRIMARY KEY, establishment_id TEXT, report_date TEXT, report_status TEXT, batch_id TEXT NOT NULL",
+      "room_occupancy_details": "room_occupancy_detail_id TEXT PRIMARY KEY, accommodation_report_id TEXT, batch_id TEXT NOT NULL",
+    }
+    for table, definition in definitions.items():
+        conn.execute(f'CREATE TABLE IF NOT EXISTS "{table}" ({definition})')
+
+
+def validate_inputs(input_dir: Path, handover: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, list[dict[str, str]]], list[dict[str, Any]]]:
+    headers, data, checks = {}, {}, []
+    expected = handover["record_counts"]
+    for table, filename, key, parent in TABLES:
+        path = input_dir / filename
+        if not path.exists():
+            raise FileNotFoundError(f"missing transformed input: {path}")
+        cols, rows = read_csv(path)
+        headers[table], data[table] = cols, rows
+        manifest_file = handover.get("files", {}).get(table, {})
+        expected_hash = manifest_file.get("sha256") if isinstance(manifest_file, dict) else None
+        if expected_hash:
+            actual_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+            if actual_hash != expected_hash:
+                raise ValueError(f"sha256 mismatch for {table}: handover={expected_hash}, actual={actual_hash}")
+        expected_path = manifest_file.get("path") if isinstance(manifest_file, dict) else None
+        if expected_path and Path(expected_path).name != path.name:
+            raise ValueError(f"handover file name mismatch for {table}: expected {expected_path}, received {path}")
+        expected_count = int(expected.get(table, -1))
+        if expected_count != len(rows):
+            raise ValueError(f"record count mismatch for {table}: expected {expected_count}, received {len(rows)}")
+        if key not in cols or any(not str(row.get(key, "")).strip() for row in rows):
+            raise ValueError(f"missing required key values in {table}.{key}")
+        keys = [row[key].strip() for row in rows]
+        if len(keys) != len(set(keys)):
+            raise ValueError(f"duplicate primary key in {table}.{key}")
+        checks.append({"table": table, "check": "input_contract", "status": "PASS", "records_received": len(rows)})
+        if parent:
+            parent_keys = {row[TABLES[[x[0] for x in TABLES].index(table)-1][2]].strip() for row in data[TABLES[[x[0] for x in TABLES].index(table)-1][0]]} if table == "room_occupancy_details" else {row["establishment_id"].strip() for row in data["establishments"]}
+            missing = sum(1 for row in rows if row.get(parent, "").strip() not in parent_keys)
+            if missing:
+                raise ValueError(f"{table} has {missing} orphan records for {parent}")
+    return headers, data, checks
+
+
+def insert_or_update(conn: sqlite3.Connection, table: str, columns: list[str], rows: list[dict[str, str]], key: str, batch_id: str) -> tuple[int, int]:
+    target_columns = list(columns)
+    if "batch_id" not in target_columns:
+        target_columns.append("batch_id")
+    quoted = ", ".join('"' + c.replace('"', '""') + '"' for c in target_columns)
+    placeholders = ", ".join("?" for _ in target_columns)
+    inserted = updated = 0
+    for row in rows:
+        values = [row.get(col, "") for col in columns] + [batch_id]
+        exists = conn.execute(f'SELECT 1 FROM "{table}" WHERE "{key}" = ?', (row[key],)).fetchone()
+        if exists:
+            assignments = ", ".join(f'"{c}" = ?' for c in target_columns if c != key)
+            update_values = [row.get(c, "") for c in columns if c != key] + [batch_id, row[key]]
+            conn.execute(f'UPDATE "{table}" SET {assignments} WHERE "{key}" = ?', update_values)
+            updated += 1
+        else:
+            conn.execute(f'INSERT INTO "{table}" ({quoted}) VALUES ({placeholders})', values)
+            inserted += 1
+    return inserted, updated
+
+
+def post_load_checks(conn: sqlite3.Connection, data: dict[str, list[dict[str, str]]]) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    for table, rows in data.items():
+        actual = int(conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
+        checks.append({"table": table, "check": "target_row_count", "status": "PASS" if actual >= len(rows) else "FAIL", "expected_at_least": len(rows), "actual": actual})
+    for child, parent, fk in (("visitor_reports", "establishments", "establishment_id"), ("accommodation_reports", "establishments", "establishment_id"), ("room_occupancy_details", "accommodation_reports", "accommodation_report_id")):
+        missing = int(conn.execute(f'SELECT COUNT(*) FROM "{child}" c LEFT JOIN "{parent}" p ON c."{fk}" = p."{fk if parent == "establishments" else "accommodation_report_id" if parent == "accommodation_reports" else "establishment_id"}" WHERE c."{fk}" != "" AND p.rowid IS NULL').fetchone()[0])
+        checks.append({"table": child, "check": "referential_integrity", "status": "PASS" if missing == 0 else "FAIL", "missing_parent_count": missing})
+    return checks
+
+
+def _month(row: dict[str, str]) -> tuple[str, str]:
+    year = str(row.get("report_year", "")).strip()
+    month = str(row.get("report_month", "")).strip().zfill(2)
+    if not year or not month or month == "00":
+        parts = str(row.get("report_date", ""))[:7].split("-")
+        year, month = (parts + ["", ""])[:2]
+    return year, month
+
+
+def calculate_performance_summary(data: dict[str, list[dict[str, str]]]) -> list[dict[str, Any]]:
+    """Calculate global best-month metrics from transformed measures."""
+    visitors: dict[tuple[str, str], float] = defaultdict(float)
+    total_rooms: dict[tuple[str, str], float] = defaultdict(float)
+    occupied_rooms: dict[tuple[str, str], float] = defaultdict(float)
+    for row in data.get("visitor_reports", []):
+        visitors[_month(row)] += float(row.get("total_visitors") or row.get("calculated_total_visitors") or 0)
+    for row in data.get("accommodation_reports", []):
+        key = _month(row)
+        total_rooms[key] += float(row.get("total_rooms") or 0)
+        occupied_rooms[key] += float(row.get("occupied_rooms") or 0)
+
+    summary: list[dict[str, Any]] = []
+    if visitors:
+        key, value = sorted(visitors.items(), key=lambda item: (-item[1], item[0]))[0]
+        summary.append({"metric_name": "best_month_by_visitors", "report_year": key[0], "report_month": key[1], "establishment_id": None, "metric_value": value})
+    rates = {key: occupied_rooms[key] / rooms * 100 for key, rooms in total_rooms.items() if rooms}
+    if rates:
+        key, value = sorted(rates.items(), key=lambda item: (-item[1], item[0]))[0]
+        summary.append({"metric_name": "best_month_by_occupancy", "report_year": key[0], "report_month": key[1], "establishment_id": None, "metric_value": value})
+    return summary
+
+
+def persist_performance_summary(conn: sqlite3.Connection, batch_id: str, summary: list[dict[str, Any]]) -> None:
+    for item in summary:
+        conn.execute(
+            "INSERT INTO performance_summary(batch_id, metric_name, report_year, report_month, establishment_id, metric_value, calculated_at) VALUES(?,?,?,?,?,?,?)",
+            (batch_id, item["metric_name"], item["report_year"], item["report_month"], item["establishment_id"], item["metric_value"], now()),
+        )
+
+
+def load(input_dir: Path, handover_path: Path, target: Path, log_dir: Path, run_id: str | None = None) -> dict[str, Any]:
+    started = time.time(); start_ts = now(); run_id = run_id or "LOAD_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    result: dict[str, Any] = {"run_id": run_id, "load_start_ts": start_ts, "status": "FAILED", "pre_load_result": "FAIL", "post_load_result": "NOT_RUN", "tables": [], "errors": []}
+    conn: sqlite3.Connection | None = None
+    try:
+        handover = read_handover(handover_path)
+        conn = sqlite3.connect(target)
+        conn.execute("PRAGMA foreign_keys = ON")
+        create_schema(conn)
+        if conn.execute("SELECT 1 FROM load_log WHERE batch_id = ? AND status = 'SUCCESS'", (handover["batch_id"],)).fetchone():
+            raise ValueError(f"batch already loaded successfully: {handover['batch_id']}")
+        _, data, checks = validate_inputs(input_dir, handover)
+        result["pre_load_result"] = "PASS"; result["pre_load_checks"] = checks
+        received = inserted = updated = 0
+        conn.execute("BEGIN")
+        for table, _, key, _ in TABLES:
+            columns = [column for column in LOAD_COLUMNS[table] if data[table] and column in data[table][0]]
+            ins, upd = insert_or_update(conn, table, columns or [key], data[table], key, handover["batch_id"])
+            received += len(data[table]); inserted += ins; updated += upd
+            result["tables"].append({"table": table, "records_received": len(data[table]), "records_inserted": ins, "records_updated": upd})
+        result["post_load_checks"] = post_load_checks(conn, data)
+        if any(check["status"] == "FAIL" for check in result["post_load_checks"]):
+            raise ValueError("post-load reconciliation failed")
+        result["post_load_result"] = "PASS"
+        result["performance_summary"] = calculate_performance_summary(data)
+        persist_performance_summary(conn, handover["batch_id"], result["performance_summary"])
+        result.update({"records_received": received, "records_inserted": inserted, "records_updated": updated, "records_rejected": 0})
+        result["status"] = "SUCCESS"
+        result["acceptance_decision"] = "APPROVED"
+        duration = round(time.time() - started, 3)
+        batch_window = handover.get("batch_window")
+        if not isinstance(batch_window, str):
+            batch_window = json.dumps(batch_window, sort_keys=True)
+        conn.execute("INSERT INTO load_log(run_id,transformation_run_id,batch_id,batch_window,status,pre_load_result,post_load_result,records_received,records_inserted,records_updated,records_rejected,load_start_ts,load_end_ts,load_duration_sec,load_code_version,validation_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (run_id, handover["transformation_run_id"], handover["batch_id"], batch_window, result["status"], result["pre_load_result"], result["post_load_result"], received, inserted, updated, 0, start_ts, now(), duration, "lab5-v1", json.dumps(result)))
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        if conn is not None: conn.rollback()
+        result["status"] = "FAILED"
+        result["post_load_result"] = "FAIL" if result.get("pre_load_result") == "PASS" else result["post_load_result"]
+        result["errors"].append({"error_code": "LOAD_VALIDATION_OR_DATABASE_ERROR", "error_message": str(exc)})
+        result["acceptance_decision"] = "REJECTED"
+        if conn is not None:
+            try:
+                conn.execute("INSERT OR REPLACE INTO load_log(run_id,transformation_run_id,batch_id,status,pre_load_result,post_load_result,load_start_ts,load_end_ts,load_duration_sec,load_code_version,error_code,error_message,validation_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", (run_id, "unknown", "unknown", "FAILED", result["pre_load_result"], result["post_load_result"], start_ts, now(), round(time.time()-started,3), "lab5-v1", "LOAD_VALIDATION_OR_DATABASE_ERROR", str(exc), json.dumps(result)))
+                conn.commit()
+            except sqlite3.Error: pass
+    finally:
+        if conn is not None: conn.close()
+    log_dir.mkdir(parents=True, exist_ok=True); (log_dir / f"{run_id}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    result["log_path"] = str(log_dir / f"{run_id}.json")
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Load an approved transformed handover")
+    parser.add_argument("--input-dir", type=Path, default=Path("pipeline/transformed"))
+    parser.add_argument("--handover", type=Path, default=Path("pipeline/transformed/handover.json"))
+    parser.add_argument("--target", type=Path, default=Path("pipeline/loaded/vistabalayan_reporting.sqlite"))
+    parser.add_argument("--log-dir", type=Path, default=Path("documentation/load/logs"))
+    parser.add_argument("--run-id")
+    args = parser.parse_args()
+    result = load(args.input_dir, args.handover, args.target, args.log_dir, args.run_id)
+    print(json.dumps(result, indent=2))
+    return 0 if result["status"] == "SUCCESS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

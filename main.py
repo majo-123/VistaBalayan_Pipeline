@@ -20,6 +20,7 @@ from pipeline.extract import export_all_tables
 from pipeline.staging import run as build_sqlite
 from pipeline.validate import validate_sqlite
 from pipeline.transform import run as transform_stage
+from pipeline.load import load as load_stage
 from pipeline.extraction_state import load_watermark, save_watermark
 from pipeline.source_schema import validate_source_contract
 
@@ -78,6 +79,10 @@ def command_transform(args: argparse.Namespace) -> dict:
         parent_run_id=args.parent_run_id,
         stage1_results=args.stage1_results,
     )
+
+
+def command_load(args: argparse.Namespace) -> dict:
+    return load_stage(args.input_dir, args.handover, args.target, args.log_dir, args.run_id)
 
 
 def command_validate_source_schema(args: argparse.Namespace) -> dict:
@@ -157,6 +162,14 @@ def build_parser() -> argparse.ArgumentParser:
     transform_parser.add_argument("--parent-run-id", required=True, help="Actual Stage 1 extraction run ID")
     transform_parser.add_argument("--stage1-results", default=Path("documentation/transformation/stage1-handover.md"), type=Path)
     transform_parser.set_defaults(log_dir=Path("documentation/transformation/logs"), func=command_transform)
+
+    load_parser = subparsers.add_parser("load", help="Load an approved transformed handover")
+    load_parser.add_argument("--input-dir", default=Path("pipeline/transformed"), type=Path)
+    load_parser.add_argument("--handover", default=Path("pipeline/transformed/handover.json"), type=Path)
+    load_parser.add_argument("--target", default=Path("pipeline/loaded/vistabalayan_reporting.sqlite"), type=Path)
+    load_parser.add_argument("--log-dir", default=Path("pipeline/load_logs"), type=Path)
+    load_parser.add_argument("--run-id")
+    load_parser.set_defaults(func=command_load)
 
     schema_parser = subparsers.add_parser("validate-source-schema", help="Validate extracted CSVs against the PostgreSQL schema snapshot")
     schema_parser.add_argument("--raw-dir", default=Path("pipeline/raw"), type=Path)
