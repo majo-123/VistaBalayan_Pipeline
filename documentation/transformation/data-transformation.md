@@ -6,10 +6,7 @@ The objective of Stage 2 is to transform the approved Stage 1 handover into clea
 
 ## Stage 1 Handover Reference
 
-Stage 2 consumes the approved Stage 1 handover described in:
-
-- [Stage 1 extraction and handover contract](../extraction//data-extraction.md)
-- [Verified Stage 1 extraction results](../extraction//extraction-results.md)
+Stage 2 receives the extracted tourism datasets from the Stage 1 Extraction process. Transformation begins only when the Extraction Stage has completed successfully and its output has passed the required validation checks.
 
 The verified Stage 1 source datasets are:
 
@@ -24,7 +21,7 @@ Stage 1 validation passed, including the following relationships:
 - `accommodation_reports.establishment_id` → `establishments.id`
 - `room_occupancy_details.accommodation_report_id` → `accommodation_reports.id`
 
-Stage 2 must stop before transformation if the Stage 1 decision is `MANUAL REVIEW` or `REJECTED`.
+**Pipeline Execution Rule:** Stage 2 must execute only when the Stage 1 extraction status is `**SUCCESS**` and the required extraction validation results are `**PASS**`. If Stage 1 extraction fails, the pipeline must stop, and transformation must not be executed.
 
 ---
 
@@ -94,11 +91,13 @@ The stage performs profiling, column normalization, whitespace cleanup, date sta
 
 ### 1.5 Dependencies and Assumptions
 
-- The Stage 1 handover has passed its required acceptance gate.
-- Parent records are available before child records are checked.
-- Source IDs and relationship columns remain available for lineage and joins.
-- The input schema can contain additional source columns; they are retained unless renamed by the output contract.
-- Numeric detection uses an explicit allowlist. Text fields such as `guest_name`, `guest_group_name`, `room_code`, and `room_type` are never treated as numeric merely because their names contain `guest` or `room`.
+- The Stage 1 extraction must complete successfully before transformation begins.
+- The Stage 1 handover must contain the required datasets, metadata, and validation results.
+- Transformation must not proceed if the extraction status is `**FAILED**`.
+- Parent records must be available before child records are checked.
+- Source IDs and relationship columns must remain available for lineage and joins.
+- The input schema may contain additional source columns; these are retained unless renamed by the output contract.
+- Numeric detection uses an explicit allowlist. Text fields such as `guest_name`, `guest_group_name`, `room_code`, and `room_type` are not treated as numeric fields.
 - No target database, warehouse, dimensional model, or surrogate-key load is created in this stage.
 
 
@@ -344,7 +343,7 @@ The transformation contract defines the structure and format of the data that wi
 
 ## 7. Transformation Validation and Data Quality Checks
 
-Transformation validation verifies that the processed VistaBalayan tourism data is correct, complete, consistent, and suitable for the succeeding Load Stage. These checks focus on the transformed output, including record reconciliation, required fields, key uniqueness, referential integrity, data type conformity, business rules, joins, and aggregated results. Extraction-stage checks that only verify source connectivity or extraction execution are excluded from this section.
+Transformation validation verifies that the processed VistaBalayan tourism data is correct, complete, consistent, and suitable for the succeeding Load Stage. These checks focus on the transformed output, including record reconciliation, required fields, key uniqueness, referential integrity, data type conformity, business rules, joins, and aggregated results.
 
 | Check Name | Target | Purpose | Validation Criteria | Severity |
 |---|---|---|---|---|
@@ -380,17 +379,28 @@ For aggregation, validation will compare the measures contributed by eligible in
 
 ### 7.2 Validation Severity
 
-**Critical** checks must pass before the transformed dataset is accepted for loading. A critical failure must stop the pipeline or prevent the affected output from being approved until the issue is resolved.
+The transformation process uses validation results to determine whether the batch can proceed to the Load Stage.
 
-**Non-critical** checks produce warnings for review. They may allow processing to continue when the documented transformation rules permit it and the issue does not compromise the reliability of the output.
+**PASS**
 
-**Implementation note:** These checks define the required validation criteria. The final documentation should identify which checks are actually implemented in `pipeline/transform.py` and which remain planned. Derived fields and aggregated outputs should only be validated if the transformation code generates them.
+The required transformation checks are satisfied. The transformed output meets the required data contract and can proceed to the next stage when all acceptance conditions are met.
+
+**FAIL**
+
+One or more critical transformation requirements are not satisfied, or the transformation process does not complete successfully. The batch must be marked as `**FAILED**`, and the pipeline must stop without executing the Load Stage.
+
+Non-critical warnings may be recorded in the transformation logs. They do not require manual review, provided that they do not violate the required output contract or affect the reliability of the transformed data.
+
+**Pipeline Execution Rule:** Only a transformation batch with an overall status of `**SUCCESS**` may proceed to the Load Stage. A batch with a status of `**FAILED**` must not be handed over.
+
+---
+
 
 ## 8. Transformation Metadata and Log Specification
 
-Transformation metadata and logs will be used to monitor each VistaBalayan transformation batch, track processing results, identify errors, and maintain traceability between extracted source data and transformed output. Each run should have a unique `run_id` linked to the corresponding extraction run through `parent_run_id`. This reference allows the transformation stage to trace its input without duplicating the extraction-stage metadata.
+Transformation metadata and logs are used to monitor each VistaBalayan transformation batch, track processing results, identify errors, and maintain traceability between extracted source data and transformed output.
 
-The following table specifies the metadata and log fields required for each transformation run.
+Each transformation run should have a unique `run_id` linked to the corresponding extraction run through `parent_run_id`.
 
 | Field | Purpose | Example |
 |---|---|---|
@@ -401,20 +411,19 @@ The following table specifies the metadata and log fields required for each tran
 | `table_name` | Identifies the source dataset or table being transformed. | `visitor_reports` |
 | `transformation_start_time` | Records when transformation processing begins. | `2026-10-19 20:00:00` |
 | `transformation_end_time` | Records when transformation processing finishes. | `2026-10-19 20:00:08` |
-| `status` | Indicates the final result of the transformation run or batch. | `SUCCESS`, `FAILED`, or `PARTIAL_SUCCESS` |
+| `status` | Indicates the final result of the transformation run or batch. | `SUCCESS` or `FAILED` |
 | `records_read` | Number of input records received for transformation. | `2,400` |
 | `records_output` | Number of records retained and produced in the transformed output. | `2,350` |
 | `records_rejected` | Number of input records rejected or quarantined because they failed applicable transformation rules. | `50` |
-| `records_modified` | Total number of retained records modified by cleaning or transformation rules. This metric is recorded separately and is not included in the reconciliation equation. | `C-01: 120; S-03: 35` |
-| `rules_applied` | Records the rule identifiers and the number of records affected by each cleaning or transformation rule. | `C-01: 120; S-03: 35; B-01: 2,350` |
-| `validation_results` | Stores the outcome of validation checks performed on the transformed output. | `PASS: 15; FAIL: 0; WARNING: 2` |
+| `records_modified` | Total number of retained records modified by cleaning or transformation rules. | `120` |
+| `rules_applied` | Records the rule identifiers and the number of records affected by each rule. | `C-01: 120; S-03: 35` |
+| `validation_results` | Stores the outcome of validation checks performed on the transformed output. | `PASS: 15; FAIL: 0` |
 | `error_code` | Identifies the category of an error when a transformation operation fails. | `TRANSFORM_TYPE_ERROR` |
 | `error_message` | Describes the error encountered and provides information for troubleshooting. | `Invalid date format in visitor_reports.report_date` |
 | `transformation_duration_seconds` | Records the total elapsed time between transformation start and end. | `8.25` |
-| `transformation_code_version` | Identifies the version or Git commit of the transformation code used for the run. | `v1.0.0` or `git: a1b2c3d` |
+| `transformation_code_version` | Identifies the version or Git commit of the transformation code used for the run. | `v1.0.0` |
 | `rules_version` | Identifies the version of the documented cleaning and transformation rules applied. | `rules-v1.0` |
 
-**Note:** The example values are illustrative and do not represent confirmed execution logs. The `parent_run_id` should reference an actual extraction run identifier when extraction metadata is available. If the current extraction process does not generate run IDs, this field must be added to the pipeline metadata design.
 
 ### 8.1 Record Reconciliation in Transformation Logs
 
@@ -422,19 +431,20 @@ The transformation logs will record input, output, and rejected record counts so
 
 `records_read = records_output + records_rejected`
 
-This equation applies to row-level transformation when each input record is either retained as one output record or rejected. Records that are cleaned and retained are included in `records_output`, even when their values change. Therefore, `records_modified` is monitored separately and must not be added to `records_rejected`.
+Records that are cleaned or standardized and then retained are counted as output records, even when their values change. Therefore, `records_modified` is recorded separately and is not included in `records_rejected`.
 
-For aggregation, joins, filtering, or transformations that split or combine records, additional reconciliation details must be recorded. These may include contributing input counts, output counts, excluded records, unmatched join records, and input-versus-output measures. This ensures that changes in record counts are explainable rather than automatically treated as data loss.
+For aggregation, joins, filtering, or transformations that split or combine records, additional reconciliation details must be recorded. These may include contributing input counts, output counts, excluded records, unmatched join records, and input-versus-output measures.
 
 ### 8.2 Use of Transformation Metadata and Logs
 
 The metadata and logs support the following activities:
 
 - **Monitoring:** Track the status, processing duration, record counts, and validation outcomes of each transformation run.
-- **Troubleshooting:** Use error codes, error messages, rejected-record counts, and rule-level statistics to identify the cause of processing failures or inconsistent results.
-- **Auditing:** Maintain a traceable record of when transformation occurred, which datasets were processed, which rules were applied, and which code version was used.
-- **Data lineage:** Connect the transformation run to its parent extraction run through `parent_run_id`, while using `run_id`, `batch_id`, and `table_name` to identify the specific processing activity and output.
-- **Recovery:** Identify failed or incomplete batches, review their last recorded status, and determine which inputs and transformations need to be rerun. Recovery procedures should avoid unintentionally duplicating previously produced output.
+- **Troubleshooting:** Use error codes, error messages, rejected-record counts, and rule-level statistics to identify processing failures.
+- **Auditing:** Maintain a traceable record of transformation activities, applied rules, and code versions.
+- **Data Lineage:** Connect the transformation run to its parent extraction run through `parent_run_id`.
+- **Recovery:** Identify failed batches, review their recorded errors, and determine which inputs and transformations need to be rerun.
+
 
 ### 8.3 Log Retention and Access
 
@@ -442,7 +452,7 @@ Transformation logs should be retained for at least 30 days after each transform
 
 ### 8.4 Implementation Considerations
 
-The fields in this section define the required transformation logging specification. Before describing them as implemented, the team should verify whether the current transformation code actually records each field. Metadata that is not yet generated, including extraction linkage, rule-level modification counts, validation summaries, code versions, and batch recovery information, should be identified as planned until implemented.
+The fields in this section define the required transformation logging specification. Before describing them as implemented, verify whether the current transformation code actually records each field. Metadata that is not yet generated should be identified as planned until implemented.
 
 ## 9. Log Retention, Rejected Data, and Access
 
@@ -501,9 +511,11 @@ Deletion should follow an authorized and documented process. Records must not be
 
 ## 10. Transformation Acceptance and Handover Rules
 
-The Transformation Acceptance and Handover Rules define the conditions that determine whether transformed VistaBalayan tourism data is ready to proceed to the Load Stage. Unlike the Extraction Stage, which determines whether extracted data can proceed to transformation, this stage evaluates the correctness, completeness, consistency, and validation results of the transformed output.
+The Transformation Acceptance and Handover Rules define the conditions that determine whether transformed VistaBalayan tourism data can proceed to the Load Stage.
 
-A batch may proceed automatically only when all critical validation checks pass and the rejection rate remains within the predefined project threshold. Batches with non-critical warnings or rejection rates above the threshold require manual review. Batches with unresolved critical failures must not proceed to loading.
+Stage 1 determines whether the extracted data can proceed to transformation. Stage 2 determines whether the transformed output has successfully completed the required processing and validation checks.
+
+The transformation process follows an automated execution flow. If all required acceptance conditions are satisfied, the batch receives a `**SUCCESS**` status and proceeds to the Load Stage. If a critical validation check fails or transformation does not complete, the batch receives a `**FAILED**` status, and the pipeline stops.
 
 ### 10.1 Predefined Rejection-Rate Threshold
 
@@ -513,51 +525,56 @@ The rejection rate is calculated as follows:
 
 `Rejection Rate (%) = (records_rejected / records_read) × 100`
 
+The project sets a maximum rejection rate of **1% per transformation batch** as the proposed acceptance threshold. This limit is intended to keep data loss caused by invalid or untransformable records low while allowing a small number of records to be rejected for legitimate data quality reasons.
+
+The rejection rate is calculated as follows:
+
+`Rejection Rate (%) = (records_rejected / records_read) × **100**`
+
 The rejection rate must be calculated using the input records processed by the transformation batch. Records that are cleaned or modified and retained in the output are not considered rejected records.
 
-If `records_read` equals zero, the rejection rate must be reported as not applicable, and the batch must be reviewed to determine whether an empty input is expected. The 1% threshold is a proposed project policy and should be approved before operational use.
+If `records_read` equals zero, the rejection rate is reported as not applicable. An empty input must not automatically be treated as a successful transformation unless it is an expected and documented condition.
+
+The 1% threshold is a proposed project policy and should be confirmed before operational use. A batch that exceeds the threshold must receive a `**FAILED**` status and must not proceed to loading.
 
 ### 10.2 Transformation Acceptance Decision Rules
 
-| Validation Condition | Acceptance Criteria | Pipeline Action | Decision Type | Responsible Person or Role |
-|---|---|---|---|---|
-| All critical validation checks pass, no unresolved validation failures exist, and the rejection rate is at or below 1%. | All required output tables and columns are present, required fields are valid, key constraints are satisfied, and the output meets the transformation contract. | Mark the batch as `APPROVED` and allow the transformed output and its metadata to proceed to the Load Stage. | Automatic | Transformation pipeline |
-| All critical checks pass, but one or more non-critical warnings exist. | Warnings are documented, their impact is assessed, and the output is considered usable only after review. | Mark the batch as `MANUAL_REVIEW` and hold it until an authorized reviewer records a decision. | Manual | Designated Data Quality Reviewer or Municipal Tourism Office Personnel |
-| All critical checks pass, but the rejection rate exceeds 1%. | The rejection rate exceeds the predefined threshold, requiring investigation into the rejected records and their causes. | Mark the batch as `MANUAL_REVIEW`; inspect rejection reasons and determine whether correction or reprocessing is necessary. | Manual | Designated Data Quality Reviewer or Pipeline Maintainer |
-| One or more critical validation checks fail. | Any critical failure remains unresolved, including invalid required fields, duplicate primary keys, broken referential integrity, or invalid business-rule results. | Mark the batch as `REJECTED` or `FAILED`; prevent handover to the Load Stage and correct or reprocess the affected data. | Automatic failure detection; manual resolution | Pipeline Maintainer |
-| Transformation execution fails or produces incomplete output. | Required transformation processing does not finish successfully, or required output tables or columns are missing. | Mark the batch as `FAILED`; preserve logs and rejected records, investigate the cause, and retry after correction when appropriate. | Automatic failure detection; manual recovery | Pipeline Maintainer |
-| Input data is empty or the batch contains no eligible records. | Empty input is not automatically accepted unless it is an expected and documented condition. | Hold the batch for review; confirm whether the source data is legitimately empty or whether the extraction or transformation process failed. | Manual | Designated Data Quality Reviewer or Pipeline Maintainer |
-| A reviewed batch has documented warnings or a rejection rate above 1%, but the reviewer determines that the remaining output is suitable for loading. | The reviewer documents the investigation, justification, and approval, and confirms that no critical failures remain. | Record the decision and approve the batch for handover. | Manual | Authorized Data Quality Reviewer or Project Supervisor |
-| A reviewed batch remains unsuitable after investigation. | Critical issues remain unresolved, rejected records cannot be adequately explained, or output reliability cannot be established. | Mark the batch as `REJECTED`; retain the relevant logs and quarantine records, and require correction or a new transformation run. | Manual | Authorized Data Quality Reviewer or Project Supervisor |
+| Validation Condition | Acceptance Criteria | Pipeline Action | Transformation Status |
+|---|---|---|---|
+| All critical validation checks pass, no unresolved critical errors exist, and the rejection rate is at or below 1%. | All required output datasets and columns are present, required fields are valid, key constraints are satisfied, and the output meets the transformation contract. | Complete the transformation process and allow the transformed output and metadata to proceed to the Load Stage. | `SUCCESS` |
+| One or more critical validation checks fail. | Critical requirements are not satisfied, including invalid required fields, duplicate primary keys, broken referential integrity, or invalid business-rule results. | Stop the pipeline, record the validation errors, and prevent handover to the Load Stage. | `FAILED` |
+| The rejection rate exceeds the predefined 1% threshold. | The number of rejected records exceeds the permitted threshold. | Stop the pipeline, record the rejection details, and prevent handover to the Load Stage. | `FAILED` |
+| Transformation execution fails or produces incomplete output. | Required transformation processing does not finish successfully, or required output datasets or columns are missing. | Stop the pipeline, preserve the available logs and rejected records, and retry after the cause of failure has been corrected. | `FAILED` |
+| Required input data or files are missing. | The required Stage 1 handover is incomplete or unavailable. | Do not continue transformation. Record the error and stop the pipeline. | `FAILED` |
+| Stage 1 extraction status is `FAILED`. | The extraction process did not complete successfully. | Do not execute transformation or loading. Stop the pipeline after the failed Extraction Stage. | `FAILED` |
 
 ### 10.3 Overall Transformation Decision
+The overall transformation status is determined by the validation results of all required transformed datasets.
 
-The overall batch decision is determined by the validation results of all required transformed datasets. The following table illustrates the expected decision process.
-
-| Decision Rules | Overall Condition | Acceptance Decision | Pipeline Action |
+| Decision Rules | Overall Condition | Transformation Status | Pipeline Action |
 |---|---|---|---|
-| All required tables pass critical checks, have no unresolved warnings, and remain within the rejection threshold. | All tables `PASS` | `APPROVED` | Proceed to Load |
-| One or more tables contain non-critical warnings, or the rejection rate exceeds 1% without critical failures. | One or more tables `WARNING` | `MANUAL_REVIEW` | Hold batch pending review |
-| One or more tables fail a critical validation check. | One or more tables `FAIL` | `REJECTED` | Stop handover; correct or reprocess |
-| Transformation execution fails or required outputs are incomplete. | Transformation `FAILED` | `REJECTED` | Stop, preserve logs, and retry after correction |
-| The batch is reviewed and approved with documented justification. | Review completed; no unresolved critical failures | `APPROVED` | Record approval and proceed to Load |
-| The batch is reviewed and determined unsuitable. | Review unsuccessful | `REJECTED` | Keep the batch on hold and require correction or reprocessing |
-
+| All required datasets pass critical validation checks and the rejection rate is within the threshold. | All datasets `PASS` | `SUCCESS` | Proceed to Load |
+| One or more datasets fail a critical validation check. | One or more datasets `FAIL` | `FAILED` | Stop pipeline; do not proceed to Load |
+| Transformation execution fails or required outputs are incomplete. | Transformation `FAILED` | `FAILED` | Stop pipeline and record the error |
+| Rejection rate exceeds the predefined threshold. | Rejection rate exceeds 1% | `FAILED` | Stop pipeline and prevent handover |
 ### 10.4 Example Validation Summary
 
-The following example illustrates how the transformation results can be summarized before the handover decision. The results are illustrative and are not actual execution results.
+The following example illustrates a successful transformation result. The values are illustrative and are not actual execution results.
 
 | Transformed Dataset | Validation Result | Notes |
 |---|---|---|
 | `establishments` | `PASS` | Required fields and identifier checks passed. |
 | `visitor_reports` | `PASS` | Visitor counts, dates, and relationship checks passed. |
-| `accommodation_reports` | `WARNING` | A non-critical standardization issue requires review. |
+| `accommodation_reports` | `PASS` | Required fields and accommodation validation checks passed. |
 | `room_occupancy_details` | `PASS` | Room count and relationship checks passed. |
-| Overall Transformation | `MANUAL_REVIEW` | The batch is held until the warning is reviewed and an authorized decision is recorded. |
+| Overall Transformation | `SUCCESS` | All required validation checks passed. The batch can proceed to the Load Stage. |
 
 ### 10.5 Handover Requirements to the Load Stage
 
-Only batches with an overall status of `APPROVED` may proceed to the Load Stage. The following information should accompany each approved transformation batch:
+
+Only transformation batches with an overall status of `**SUCCESS**` may proceed to the Load Stage.
+
+The following information must accompany each successful transformation batch:
 
 | Handover Item | Description |
 |---|---|
@@ -565,19 +582,19 @@ Only batches with an overall status of `APPROVED` may proceed to the Load Stage.
 | Run Identification | The transformation `run_id`, related `batch_id`, and `parent_run_id` linking the batch to its extraction run. |
 | Batch Information | The applicable reporting date range or batch window and the names of the transformed datasets. |
 | Record Counts | The number of records read, retained as output, rejected, and modified during transformation. |
-| Validation Summary | The results of required critical and non-critical validation checks, including reconciliation, key uniqueness, referential integrity, data type conformity, and business-rule validation. |
+| Validation Summary | The results of required validation checks, including reconciliation, key uniqueness, referential integrity, data type conformity, and business-rule validation. |
 | Rejection Information | Rejection counts, reasons, and quarantine references needed for traceability and audit purposes. |
 | Transformation Version | The code version and rules version used to produce the transformed output. |
-| Acceptance Decision | The overall decision (`APPROVED`), approval timestamp, and reviewer details when manual approval was required. |
-| Error and Warning Summary | Relevant warnings or resolved issues that the Load Stage may need to know before processing the approved batch. |
+| Transformation Status | The final transformation status, which must be `SUCCESS` before the output can be handed over to the Load Stage. |
+| Error Information | Relevant error codes and messages when transformation fails. |
 
 ### 10.6 Handover and Recovery Procedure
 
-Before handover, the transformation pipeline should confirm that all required outputs exist and that the acceptance criteria have been met. The batch status, validation summary, record counts, and run identifiers should be recorded so that the Load Stage can identify the exact transformed output and trace it to the corresponding extraction run.
+Before handover, the transformation pipeline must confirm that all required output datasets exist and that the acceptance criteria have been met. The batch status, validation summary, record counts, and run identifiers must be recorded so that the Load Stage can identify the exact transformed output and trace it to the corresponding extraction run.
 
-If a batch is rejected or fails, it must not be handed over. The Pipeline Maintainer should review the transformation logs and quarantine records, correct the identified problem, and rerun the affected transformation when appropriate. The failed batch's original logs and metadata should be preserved for auditing and troubleshooting.
+If transformation fails, the batch must not be handed over to the Load Stage. The pipeline must record the failure and preserve the relevant logs and quarantine records. The underlying issue must be corrected before the affected transformation is executed again.
 
-Manual approvals must include the reviewer's identity, decision, date and time, and justification. A batch with unresolved critical failures cannot be approved through manual review.
+A failed transformation batch must not automatically trigger the Load Stage. Loading can only begin after a subsequent transformation run completes successfully and passes the required validation checks.
 
 ## 11. Common Transformation Problems and Mitigation
 
@@ -609,11 +626,12 @@ The following table identifies potential transformation problems, their causes a
 
 When a transformation problem occurs, the pipeline should record the affected dataset, batch identifier, applicable rule ID, error details, and the action taken. Invalid records that cannot be safely transformed should be quarantined with a documented rejection reason, while unexpected processing failures should be logged for investigation.
 
-Critical data quality failures must prevent the affected batch from being handed over to the Load Stage. After the underlying issue is corrected, the responsible team member should rerun the affected transformation and repeat the required validation checks. The new results must satisfy the acceptance criteria defined in Section 10 before the batch is approved.
+Critical data quality failures must prevent the affected batch from being handed over to the Load Stage. After the underlying issue is corrected, the responsible team member should rerun the affected transformation and repeat the required validation checks. The new results must satisfy the acceptance criteria defined in Section 10 before the batch can proceed.
 
 ### 11.2 Maintenance and Handover Considerations
 
-The mitigation measures in this section provide guidance for maintaining reliable transformation processing. The team should verify which safeguards are already implemented in `pipeline/transform.py` and distinguish them from proposed improvements. Features such as automatic retries, lookback-window reprocessing, batch-level replacement, schema-change alerts, and a persistent quarantine table must not be described as implemented unless the code supports them.
+The mitigation measures in this section provide guidance for maintaining reliable transformation processing. The team should verify which safeguards are already implemented in `pipeline/transform.py` and distinguish them from proposed improvements.
 
-The Transformation Stage ends after the transformed datasets have passed the required validation checks, their metadata and acceptance results have been recorded, and the approved output has been packaged for handover. Loading the transformed data into a target database or data warehouse belongs to the Load Stage and is not performed here unless explicitly required by the project.
+Features such as automatic retries, lookback-window reprocessing, batch-level replacement, schema-change alerts, and a persistent quarantine table must not be described as implemented unless the code supports them.
 
+The Transformation Stage ends after the transformed datasets have passed the required validation checks, their metadata and results have been recorded, and the successful output has been packaged for handover. Loading the transformed data into a target database or data warehouse belongs to the Load Stage.
