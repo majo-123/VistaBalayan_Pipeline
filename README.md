@@ -49,6 +49,50 @@ VistaBalayan PostgreSQL/Supabase source
 
 ## Primary commands
 
+
+---
+
+### Stage 2 — Data Transformation
+
+The Data Transformation stage will process the extracted tourism data and prepare it for succeeding analytical operations.
+
+Planned activities include:
+
+- Data cleaning
+- Data standardization
+- Data type handling
+- Data integration
+- Data aggregation
+- Validation of transformed records
+
+**Status:** ✅ Completed
+
+**Documentation:** `documentation/data-transformation.md`
+
+---
+### Stage 3 — Data Loading
+
+The Data Loading stage transfers validated and transformed tourism data into the designated processed-data storage.
+
+This stage ensures that processed records are stored in an organized and consistent structure suitable for subsequent data retrieval, analysis, and reporting.
+
+The planned activities include:
+
+- Preparing the target tables and storage structure.
+- Loading transformed tourism records into the designated processed-data database.
+- Maintaining relationships and identifiers across related records.
+- Validating the loaded data against the transformed dataset.
+- Recording loading results, including record counts and processing status.
+- Handling loading errors and preventing unintended duplicate records where applicable.
+
+The specific loading procedures and validation rules will be documented as implementation progresses.
+
+**Status:** 🟡 In Progress
+
+**Documentation:** `documentation/data-load.md`
+
+---
+=======
 ```text
 python3 -m unittest discover -s test -p 'test_*.py'
 python3 main.py validate-source-schema --raw-dir datasets/success/raw
@@ -56,6 +100,7 @@ python3 main.py transform --parent-run-id <actual-stage1-run-id> --stage1-result
 python3 main.py load --input-dir <output-dir> --handover <output-dir>/handover.json --target <target.sqlite>
 python3 main.py retention --root .
 ```
+
 
 The transformation command requires the actual Stage 1 handover path and matching `--parent-run-id`; this prevents lineage mismatches and prevents loading data from an unapproved handover.
 
