@@ -59,6 +59,7 @@ def load_database_config(env_path: str | Path = ".env") -> DatabaseConfig:
     supabase_url = os.getenv("SUPABASE_URL", "").strip()
     supabase_key = (
         os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+        or os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
         or os.getenv("SUPABASE_ANON_KEY", "").strip()
         or os.getenv("SUPABASE_KEY", "").strip()
     )
@@ -72,7 +73,7 @@ def load_database_config(env_path: str | Path = ".env") -> DatabaseConfig:
     if not supabase_url:
         raise ValueError("Missing SUPABASE_URL. Create a local .env from .env.example.")
     if not supabase_key:
-        raise ValueError("Missing SUPABASE key. Set SUPABASE_ANON_KEY or SUPABASE_SERVICE_ROLE_KEY in local .env.")
+        raise ValueError("Missing SUPABASE key. Set SUPABASE_PUBLISHABLE_KEY, SUPABASE_ANON_KEY, or SUPABASE_SERVICE_ROLE_KEY in local .env.")
     return DatabaseConfig(supabase_url=supabase_url, supabase_key=supabase_key, batch_size=batch_size)
 
 
@@ -89,16 +90,29 @@ class SupabaseRestClient:
             "Accept": "application/json",
         }
 
-    def fetch_rows(self, table: str, offset: int = 0, limit: int | None = None) -> list[dict[str, Any]]:
-        """Fetch one ordered batch from a Supabase table."""
+    def fetch_rows(
+        self,
+        table: str,
+        offset: int = 0,
+        limit: int | None = None,
+        window_column: str | None = None,
+        window_start: str | None = None,
+        window_end: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch one ordered batch, optionally constrained by a reporting window."""
 
         batch_size = self.config.batch_size if limit is None else limit
-        query = urllib.parse.urlencode({
-            "select": "*",
-            "order": "id.asc",
-            "limit": str(batch_size),
-            "offset": str(offset),
-        })
+        params: list[tuple[str, str]] = [
+            ("select", "*"),
+            ("order", "id.asc"),
+            ("limit", str(batch_size)),
+            ("offset", str(offset)),
+        ]
+        if window_column and window_start:
+            params.append((window_column, f"gte.{window_start}"))
+        if window_column and window_end:
+            params.append((window_column, f"lt.{window_end}"))
+        query = urllib.parse.urlencode(params)
         url = f"{self.config.rest_url}/{urllib.parse.quote(table)}?{query}"
         request = urllib.request.Request(url, headers=self._headers(), method="GET")
         try:
