@@ -72,4 +72,10 @@ try {
 }
 ```
 
-Those **19 mocked tests** are not a live extraction or a production load. The application repository has no `test/` directory or bundled fixture datasets. It also does not include the revised checkout's local-only `reset_demo.py`; do not use old reset instructions against real run data.
+Those **19 mocked tests** are not a live extraction or a production load. The application repository has no `test/` directory or bundled fixture datasets.
+
+## Daily schedule and demo reset
+
+See [scheduling.md](documentation/scheduling.md) for the daily 04:00 Philippine-time Task Scheduler installer, prerequisites, snapshot approval/read-back gates, monitoring, and limitations. The task is **not enabled by cloning this repository**. From a stable checkout in PowerShell, preview with `py -3.13 scheduled_etl.py` and `powershell.exe -NoProfile -File .\scripts\install_schedule.ps1`; install only after the data owner approves the cutoff and local read-only `.env` is securely configured. The installed task runs only while its user is signed in; it is not an unattended production SLA.
+
+To preview only recognized manual demo outputs, run `py -3.13 reset_demo.py`. `--apply` deletes the listed demo files after review, but deliberately preserves `.env`, `datasets/`, scheduled run evidence, and the published reporting SQLite. The published target requires a separate explicit `--include-reporting-target` opt-in with `--apply`; back it up and stop the dashboard/scheduler first. Neither reset option deletes the scheduled run directory automatically.
