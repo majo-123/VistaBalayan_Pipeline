@@ -1,6 +1,6 @@
 # VistaBalayan ETL demo: PowerShell walkthrough
 
-Run every command from `C:\Users\banco\Documents\HermesWorkspace\Projects\VistaBalayan_Pipeline_Revised` in **PowerShell**. This computer uses `py -3.13`; `python` may point to the Microsoft Store alias. The pipeline writes to **local SQLite** only. Choose **one** of the three paths below, or run Reset before switching paths. Do not copy commands that use a live source into a fixture demo.
+Run every command from the root of your `VistaBalayan_Pipeline` checkout in **PowerShell**. This computer uses `py -3.13`; `python` may point to the Microsoft Store alias. The pipeline writes to **local SQLite** only. Choose **one** of the three paths below, or run Reset before switching paths. Do not copy commands that use a live source into a fixture demo.
 
 **Copy only the commands inside the code blocks.** Never paste the `PS C:\...>` prompt, PowerShell's `>>` continuation prompt, printed JSON, or a red error message back into PowerShell. If you see `>>` unexpectedly, press **Ctrl+C** to return to a normal `PS ...>` prompt before pasting a clean command.
 
@@ -104,7 +104,7 @@ Check that the returned JSON ends with `"overall_status": "PASS"` and `"stage": 
 
 ## C. Offline dataset demonstrations (no Supabase access)
 
-Fixtures in `datasets/success/` and `datasets/failed/` are **synthetic and already have Stage 1 handovers**. These demonstrations start at **transformation**, not extraction. They do not prove a live extraction works. Use the success batch to put data on the dashboard; the failed-quality batch must **not** be loaded. The missing staging path forces transformation to read the fixture raw CSVs.
+The `datasets/` folder is **local only and is not published in this repository**. The following offline commands work only if you already have the authorized local synthetic fixtures in `datasets/success/` and `datasets/failed/`, including their Stage 1 handovers. They start at **transformation**, not extraction, and do not prove a live extraction works. Use the success batch to put demo data on the dashboard; the failed-quality batch must **not** be loaded. The missing staging path forces transformation to read the fixture raw CSVs.
 
 **Success fixture: transform, approve, load:**
 
@@ -166,13 +166,13 @@ PowerShell
    powershell.exe -NoProfile -File .\scripts\install_schedule.ps1 -Install
    Get-ScheduledTask -TaskName 'VistaBalayan ETL' |
      Select-Object TaskName, State
-   
+
 
 PowerShell
    py -3.13 scheduled_etl.py --run
 
 
-RUN ETL one command 
+RUN ETL one command
 py -3.13 main.py all
 
 DASHBOARD
