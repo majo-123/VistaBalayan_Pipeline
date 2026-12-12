@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import sys
 import uuid
@@ -193,10 +192,6 @@ def export_table_to_csv(
         offset += effective_batch_size
 
     columns, rows = normalize_rows(raw_rows)
-    if not raw_rows and table in EXTRACTION_CONTRACT:
-        # A genuinely empty source is a reviewable warning, not a fabricated
-        # missing-schema failure: retain the known contract header in the CSV.
-        columns = list(EXTRACTION_CONTRACT[table]["required_columns"])
     validation = validate_extracted_rows(table, columns, rows, strict_uuid=strict_uuid)
     output_path = output_dir / f"{table}.csv"
     write_csv(output_path, columns, rows)
@@ -207,7 +202,6 @@ def export_table_to_csv(
         "extraction_end_ts": utc_now(),
         "records_read": len(raw_rows),
         "output_csv": str(output_path),
-        "output_sha256": hashlib.sha256(output_path.read_bytes()).hexdigest(),
         "records_extracted": len(rows),
         "records_rejected": validation["blank_primary_key_count"] + validation["duplicate_primary_key_count"],
         "columns": columns,

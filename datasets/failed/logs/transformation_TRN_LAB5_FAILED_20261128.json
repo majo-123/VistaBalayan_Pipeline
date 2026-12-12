@@ -1,0 +1,230 @@
+{
+  "overall_status": "WARNING",
+  "status": "SUCCESS",
+  "run_id": "TRN_LAB5_FAILED_20261128",
+  "parent_run_id": "EXT_LAB5_FAILED_20261128",
+  "lineage_warning": null,
+  "batch_id": "BATCH_LAB5_FAILED_20261128",
+  "start_timestamp": "2026-11-28T10:52:02+00:00",
+  "end_timestamp": "2026-11-28T10:52:02+00:00",
+  "profiles": {
+    "establishments": {
+      "records_read": 3,
+      "columns": [
+        "created_at",
+        "id",
+        "name",
+        "status",
+        "type",
+        "updated_at"
+      ],
+      "blank_required": {
+        "id": 1,
+        "name": 0,
+        "type": 0,
+        "status": 0
+      },
+      "duplicate_primary_key_count": 1,
+      "invalid_report_date_count": 0,
+      "invalid_numeric_counts": {},
+      "whitespace_value_count": 0,
+      "whitespace_value_counts": {},
+      "issue_samples": {},
+      "affected_percent": {
+        "blank_required": {
+          "id": 33.3333,
+          "name": 0.0,
+          "type": 0.0,
+          "status": 0.0
+        },
+        "invalid_report_date": 0.0,
+        "whitespace": 0.0
+      },
+      "status_values": [
+        "active"
+      ],
+      "type_values": [
+        "Hotel",
+        "Resort"
+      ]
+    },
+    "visitor_reports": {
+      "records_read": 3,
+      "columns": [
+        "establishment_id",
+        "female_visitors",
+        "id",
+        "male_visitors",
+        "report_date",
+        "status",
+        "total_visitors"
+      ],
+      "blank_required": {
+        "id": 0,
+        "establishment_id": 0,
+        "report_date": 0,
+        "status": 0
+      },
+      "duplicate_primary_key_count": 0,
+      "invalid_report_date_count": 1,
+      "invalid_numeric_counts": {},
+      "whitespace_value_count": 0,
+      "whitespace_value_counts": {},
+      "issue_samples": {
+        "invalid_date:report_date": [
+          "2026-02-30"
+        ]
+      },
+      "affected_percent": {
+        "blank_required": {
+          "id": 0.0,
+          "establishment_id": 0.0,
+          "report_date": 0.0,
+          "status": 0.0
+        },
+        "invalid_report_date": 33.3333,
+        "whitespace": 0.0
+      },
+      "status_values": [
+        "submitted"
+      ],
+      "type_values": []
+    },
+    "accommodation_reports": {
+      "records_read": 2,
+      "columns": [
+        "establishment_id",
+        "id",
+        "occupied_rooms",
+        "report_date",
+        "status",
+        "total_rooms"
+      ],
+      "blank_required": {
+        "id": 0,
+        "establishment_id": 0,
+        "report_date": 0,
+        "status": 0
+      },
+      "duplicate_primary_key_count": 0,
+      "invalid_report_date_count": 0,
+      "invalid_numeric_counts": {},
+      "whitespace_value_count": 0,
+      "whitespace_value_counts": {},
+      "issue_samples": {},
+      "affected_percent": {
+        "blank_required": {
+          "id": 0.0,
+          "establishment_id": 0.0,
+          "report_date": 0.0,
+          "status": 0.0
+        },
+        "invalid_report_date": 0.0,
+        "whitespace": 0.0
+      },
+      "status_values": [
+        "submitted"
+      ],
+      "type_values": []
+    },
+    "room_occupancy_details": {
+      "records_read": 2,
+      "columns": [
+        "accommodation_report_id",
+        "id",
+        "number_of_rooms",
+        "occupied_rooms",
+        "room_type"
+      ],
+      "blank_required": {
+        "id": 0,
+        "accommodation_report_id": 0
+      },
+      "duplicate_primary_key_count": 0,
+      "invalid_report_date_count": 0,
+      "invalid_numeric_counts": {},
+      "whitespace_value_count": 0,
+      "whitespace_value_counts": {},
+      "issue_samples": {},
+      "affected_percent": {
+        "blank_required": {
+          "id": 0.0,
+          "accommodation_report_id": 0.0
+        },
+        "invalid_report_date": 0.0,
+        "whitespace": 0.0
+      },
+      "status_values": [],
+      "type_values": []
+    }
+  },
+  "datasets": {
+    "establishments": {
+      "records_read": 3,
+      "records_output": 1,
+      "records_rejected": 2,
+      "records_modified": 0
+    },
+    "visitor_reports": {
+      "records_read": 3,
+      "records_output": 0,
+      "records_rejected": 3,
+      "records_modified": 0
+    },
+    "accommodation_reports": {
+      "records_read": 2,
+      "records_output": 0,
+      "records_rejected": 2,
+      "records_modified": 0
+    },
+    "room_occupancy_details": {
+      "records_read": 2,
+      "records_output": 0,
+      "records_rejected": 2,
+      "records_modified": 0
+    }
+  },
+  "quarantine_count": 9,
+  "validation": {
+    "overall_status": "WARNING",
+    "acceptance_decision": "MANUAL REVIEW",
+    "checks": {
+      "establishments.key_uniqueness": "PASS",
+      "establishments.reconciliation": "PASS",
+      "establishments.required_fields": "PASS",
+      "establishments.date_conformance": "PASS",
+      "establishments.numeric_conformance": "PASS",
+      "visitor_reports.key_uniqueness": "PASS",
+      "visitor_reports.reconciliation": "PASS",
+      "visitor_reports.required_fields": "PASS",
+      "visitor_reports.date_conformance": "PASS",
+      "visitor_reports.numeric_conformance": "PASS",
+      "accommodation_reports.key_uniqueness": "PASS",
+      "accommodation_reports.reconciliation": "PASS",
+      "accommodation_reports.required_fields": "PASS",
+      "accommodation_reports.date_conformance": "PASS",
+      "accommodation_reports.numeric_conformance": "PASS",
+      "room_occupancy_details.key_uniqueness": "PASS",
+      "room_occupancy_details.reconciliation": "PASS",
+      "room_occupancy_details.required_fields": "PASS",
+      "room_occupancy_details.date_conformance": "PASS",
+      "room_occupancy_details.numeric_conformance": "PASS",
+      "establishments.output_headers": "PASS",
+      "visitor_reports.output_headers": "PASS",
+      "accommodation_reports.output_headers": "PASS",
+      "room_occupancy_details.output_headers": "PASS",
+      "visitor_reports.referential_integrity": "PASS",
+      "accommodation_reports.referential_integrity": "PASS",
+      "room_occupancy_details.referential_integrity": "PASS",
+      "quarantine.accounting": "PASS",
+      "rejection_rate": "WARNING"
+    },
+    "critical_failures": [],
+    "rejection_rate_percent": 90.0,
+    "records_read": 10,
+    "records_rejected": 9
+  },
+  "acceptance_decision": "MANUAL REVIEW",
+  "output_dir": "datasets/failed/transformed",
+  "rules_version": "stage2-v1"
+}

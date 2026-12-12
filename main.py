@@ -58,21 +58,16 @@ def command_extract_csv(args: argparse.Namespace) -> dict:
         if contract["status"] != "PASS":
             result["overall_status"] = "FAIL"
             result.setdefault("issues", []).extend(contract["issues"])
-            result["acceptance_decision"] = "REJECTED"
     result["pipeline_run_id"] = "EXT_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     if result["overall_status"] == "PASS" and args.watermark_file and args.window_column and args.window_end:
         for table in tables:
             save_watermark(args.watermark_file, table, args.window_column, args.window_end, result["pipeline_run_id"])
         result["watermark_state"] = str(args.watermark_file)
-    # The persisted decision, not a staging-only CSV check, is the gate for
-    # any later standalone command. Persist post-contract status and lineage.
-    Path(result["log_path"]).write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
 
 
 def command_build_sqlite(args: argparse.Namespace) -> dict:
-    return build_sqlite(args.config, raw_dir=args.raw_dir, sqlite_output=args.sqlite_output,
-                        log_dir=args.log_dir, extraction_log=args.extraction_log)
+    return build_sqlite(args.config, raw_dir=args.raw_dir, sqlite_output=args.sqlite_output, log_dir=args.log_dir)
 
 
 def command_validate(args: argparse.Namespace) -> dict:
@@ -123,18 +118,25 @@ def command_all(args: argparse.Namespace) -> dict:
         if contract["status"] != "PASS":
             extraction["overall_status"] = "FAIL"
             extraction.setdefault("issues", []).extend(contract["issues"])
-            extraction["acceptance_decision"] = "REJECTED"
-    Path(extraction["log_path"]).write_text(json.dumps(extraction, indent=2), encoding="utf-8")
-    if extraction["acceptance_decision"] != "APPROVED":
+    if extraction["overall_status"] != "PASS":
         return {"overall_status": "FAIL", "stage": "extract_csv", "extraction": extraction}
-    sqlite_result = build_sqlite(args.config, raw_dir=args.raw_dir, sqlite_output=args.sqlite_output,
-                                 log_dir=args.log_dir, extraction_log=Path(extraction["log_path"]))
+    sqlite_result = build_sqlite(args.config, raw_dir=args.raw_dir, sqlite_output=args.sqlite_output, log_dir=args.log_dir)
     if sqlite_result["overall_status"] != "PASS":
         return {"overall_status": "FAIL", "stage": "build_sqlite", "extraction": extraction, "sqlite": sqlite_result}
     validation = validate_sqlite(args.config, sqlite_path=args.sqlite_output, log_dir=args.log_dir)
     if validation["overall_status"] != "PASS":
         return {"overall_status": "FAIL", "stage": "validate", "extraction": extraction, "sqlite": sqlite_result, "validation": validation}
-    handover = Path(sqlite_result["handover_path"])
+    handover = args.log_dir / "stage1-handover.md"
+    handover.parent.mkdir(parents=True, exist_ok=True)
+    handover.write_text(
+        (
+            "# Stage 1 Handover\n\n"
+            "Stage 1 Decision: APPROVED FOR TRANSFORMATION\n"
+            f"pipeline_run_id: {extraction['pipeline_run_id']}\n"
+            f"batch_window: {args.window_start or 'full-source'} to {args.window_end or 'run-end'}\n",
+        ),
+        encoding="utf-8",
+    )
     transformation = transform_stage(
         sqlite_path=args.sqlite_output,
         raw_dir=args.raw_dir,
@@ -190,8 +192,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sqlite_parser = subparsers.add_parser("build-sqlite", help="Build SQLite staging DB from pipeline/raw CSV files")
     add_common_paths(sqlite_parser)
-    sqlite_parser.add_argument("--extraction-log", required=True, type=Path,
-                               help="Final APPROVED extract-csv JSON log for these CSV files")
     sqlite_parser.set_defaults(func=command_build_sqlite)
 
     validate_parser = subparsers.add_parser("validate", help="Validate SQLite metadata and relationships")

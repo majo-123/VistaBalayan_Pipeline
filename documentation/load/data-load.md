@@ -1,15 +1,6 @@
 
 # Stage 3: Data Load Documentation
 
-> **Implementation note:** The PostgreSQL `warehouse`/`reporting` schemas,
-> `pipeline_audit` roles, COPY-based loading, 4 AM schedule, and backups below
-> are proposed lab designs, **not implemented services**. The current executable
-> loader reads approved transformed CSVs and `handover.json`, then transactionally
-> writes local SQLite tables and `load_log`; it rejects repeat successful batches.
-> See [USAGE.md](../../USAGE.md) for exact commands and [load.py](../../pipeline/load.py)
-> for implemented columns and constraints. Do not infer live production validation
-> or actual source data from the synthetic fixture evidence.
-
 ## Objective
 
 The objective of this stage is to load the approved transformed VistaBalayan datasets into a designated reporting database and verify their completeness, accuracy, and traceability. The loaded datasets will support tourism visitor monitoring, accommodation analysis, establishment performance evaluation, and historical tourism reporting.

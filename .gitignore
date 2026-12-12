@@ -10,19 +10,11 @@ venv/
 .env.*
 !.env.example
 
-# Synthetic demonstration datasets stay local; no fixture data is published here.
-/datasets/
-
 # Local ETL data outputs
 /pipeline/raw/*
 /pipeline/processed/*
-/pipeline/transformed/*
-/pipeline/loaded/*
-/pipeline/load_logs/*
-/documentation/transformation/logs/*.json
 /documentation/logs/*.json
 /documentation/logs/*.log
-/.verification_run/
 
 # Keep directory placeholders
 !/pipeline/raw/.gitkeep
