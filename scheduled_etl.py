@@ -22,6 +22,31 @@ TABLES = ("establishments", "visitor_reports", "accommodation_reports", "room_oc
 PUBLISHED_RELATIVE = Path("pipeline/loaded/vistabalayan_reporting.sqlite")
 
 
+def source_environment(env_file: Path, inherited: dict[str, str] | None = None) -> dict[str, str]:
+    """Require a local low-privilege source configuration, not inherited keys.
+
+    The ETL's dotenv loader does not overwrite environment variables and prefers
+    SERVICE_ROLE_KEY. Remove inherited Supabase settings so it reads only this
+    explicitly selected .env; never log or return credential contents.
+    """
+    values: dict[str, str] = {}
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        values[name.strip()] = value.strip().strip('"').strip("'")
+    if "SUPABASE_SERVICE_ROLE_KEY" in values or "SUPABASE_KEY" in values:
+        raise ValueError("Scheduled ETL refuses service-role and generic Supabase keys in its .env")
+    if not values.get("SUPABASE_URL") or not (values.get("SUPABASE_ANON_KEY") or values.get("SUPABASE_PUBLISHABLE_KEY")):
+        raise ValueError("Scheduled ETL requires local SUPABASE_URL and anon/publishable key")
+    environment = dict(os.environ if inherited is None else inherited)
+    for name in tuple(environment):
+        if name.startswith("SUPABASE_") or name == "BATCH_SIZE":
+            environment.pop(name)
+    return environment
+
+
 @contextmanager
 def single_instance(path: Path):
     """Use an OS-managed lock; a crashed run cannot leave a stale lock."""
@@ -87,6 +112,7 @@ def run_once(root: Path = ROOT, env_path: Path | None = None, timeout: int = 360
     env_file = (env_path or root / ".env").resolve()
     if not (root / "main.py").is_file() or not env_file.is_file():
         raise FileNotFoundError("Application main.py or local .env is missing; scheduled run not started")
+    child_env = source_environment(env_file)
     runs = root / ".verification_run" / "scheduled"
     with single_instance(runs / ".lock"):
         run_dir = runs / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex[:8])
@@ -100,7 +126,7 @@ def run_once(root: Path = ROOT, env_path: Path | None = None, timeout: int = 360
         summary = {"status": "FAILED", "run_directory": str(run_dir), "published_target": str(root / PUBLISHED_RELATIVE),
                    "started_at_utc": datetime.now(timezone.utc).isoformat()}
         try:
-            proc = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=timeout, check=False)
+            proc = subprocess.run(argv, cwd=root, env=child_env, capture_output=True, text=True, timeout=timeout, check=False)
             # Full CLI output is local-only and may contain source diagnostics.
             (run_dir / "etl-result.json").write_text(proc.stdout, encoding="utf-8")
             if proc.stderr:

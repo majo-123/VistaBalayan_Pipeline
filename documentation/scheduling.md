@@ -4,7 +4,7 @@ This implements the repository's **proposed** daily 04:00 Philippine-time full s
 
 ## Install from a stable checkout
 
-Use **PowerShell** on the machine that will run the ETL (not a temporary Git worktree). Python 3.13 (`py -3.13`) and the repository dependencies must already work. Put the read-only source credential in the checkout's untracked `.env` with restrictive file permissions. Do not commit credentials or enter them in chat. The dashboard reads `pipeline/loaded/vistabalayan_reporting.sqlite` in this same checkout; do not install a task against a different tree without updating the dashboard target.
+Use **PowerShell** on the machine that will run the ETL (not a temporary Git worktree). Python 3.13 (`py -3.13`) and the repository dependencies must already work. Put the approved, read-only source credential in the checkout's untracked `.env` with restrictive file permissions: `SUPABASE_URL` and **one of** `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. Do not put `SUPABASE_SERVICE_ROLE_KEY` or generic `SUPABASE_KEY` in this file; the scheduled wrapper rejects those keys and clears inherited `SUPABASE_*` variables before starting `main.py` because the underlying dotenv loader would otherwise prefer an inherited service-role key. The presence of an anon/publishable key does not itself prove read-only RLS access; confirm permissions with the source owner. Do not commit credentials or enter them in chat. The dashboard reads `pipeline/loaded/vistabalayan_reporting.sqlite` in this same checkout; do not install a task against a different tree without updating the dashboard target.
 
 ```powershell
 cd C:\path\to\VistaBalayan_Pipeline
