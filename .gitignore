@@ -10,11 +10,23 @@ venv/
 .env.*
 !.env.example
 
+# Fixtures and unit tests are maintained outside this application repository.
+/datasets/
+/test/
+/documentation/criteria-compliance/
+/documentation/Lab5_Fixture_Dataset_Run_Guide.docx
+/documentation/Lab5_Implementation_Status_Report.docx
+
 # Local ETL data outputs
 /pipeline/raw/*
 /pipeline/processed/*
+/pipeline/transformed/*
+/pipeline/loaded/*
+/pipeline/load_logs/*
+/documentation/transformation/logs/*.json
 /documentation/logs/*.json
 /documentation/logs/*.log
+/.verification_run/
 
 # Keep directory placeholders
 !/pipeline/raw/.gitkeep

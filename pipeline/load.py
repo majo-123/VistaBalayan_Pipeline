@@ -93,6 +93,17 @@ def validate_inputs(input_dir: Path, handover: dict[str, Any]) -> tuple[dict[str
         if not path.exists():
             raise FileNotFoundError(f"missing transformed input: {path}")
         cols, rows = read_csv(path)
+        # Source accommodation exports use rooms_occupied; the reporting target
+        # uses occupied_rooms. Map explicitly before load and reconciliation.
+        if table == "accommodation_reports" and "rooms_occupied" in cols:
+            if "occupied_rooms" in cols and any(
+                row.get("occupied_rooms", "") != row.get("rooms_occupied", "") for row in rows
+            ):
+                raise ValueError("conflicting occupied_rooms and rooms_occupied in accommodation_reports")
+            if "occupied_rooms" not in cols:
+                cols.append("occupied_rooms")
+                for row in rows:
+                    row["occupied_rooms"] = row["rooms_occupied"]
         headers[table], data[table] = cols, rows
         manifest_file = handover.get("files", {}).get(table, {})
         expected_hash = manifest_file.get("sha256") if isinstance(manifest_file, dict) else None
@@ -194,6 +205,7 @@ def load(input_dir: Path, handover_path: Path, target: Path, log_dir: Path, run_
     conn: sqlite3.Connection | None = None
     try:
         handover = read_handover(handover_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(target)
         conn.execute("PRAGMA foreign_keys = ON")
         create_schema(conn)
