@@ -1,5 +1,12 @@
 # Stage 1: Data Extraction Documentation
 
+> **Implementation note:** This lab narrative includes proposed daily scheduling,
+> PostgreSQL-direct access, example schema columns and a historical validation
+> summary. The runnable implementation reads Supabase through PostgREST, writes
+> CSV and SQLite staging locally, and is manually invoked. See [USAGE.md](../../USAGE.md)
+> for exact commands and the mandatory APPROVED extraction gate. No live-source
+> run or scheduler is asserted by the example tables below.
+
 ## VistaBalayan Tourism Data Analytics and Decision Support Pipeline
 
 ## Objective
@@ -16,7 +23,7 @@ The VistaBalayan pipeline processes tourism records including visitor reports, a
 
 **Source System:** VistaBalayan System
 
-**Purpose:**  
+**Purpose:**
 The VistaBalayan system collects and manages tourism information submitted by participating tourist establishments. Establishment staff encode and submit tourism records, which are stored in the database and used for monitoring, reporting, analytics, dashboards, and decision-support functions.
 
 The source records include:

@@ -1,4 +1,0 @@
-room_occupancy_detail_id,accommodation_report_id,room_type,number_of_rooms,occupied_rooms,room_type_occupancy_rate
-room-001,acc-001,Deluxe,10,8,80.0
-room-002,acc-001,Standard,10,7,70.0
-room-003,acc-002,Family,12,6,50.0

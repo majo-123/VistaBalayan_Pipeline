@@ -8,10 +8,10 @@ The extraction handover supplies the parent run identifier consumed by transform
 
 ## Scope limitation
 
-The committed success and failed datasets are fictional CSV fixtures for reproducible CI. They demonstrate the same table names and column contract as the PostgreSQL extraction path; they do not contain production identifiers or credentials.
+The formerly committed success and failed datasets were fictional CSV fixtures; they are now local-only and not distributed with this repository. They do not contain production identifiers or credentials.
 
 ## Evidence
 
 - Implementation: `pipeline/extract.py` and `pipeline/staging.py`
-- Tests: `test/test_extraction.py` and `test/test_staging.py`
-- Fixture logs: `datasets/success/logs/` and `datasets/failed/logs/`
+- Unit cases: [separate private test repository](https://github.com/ninyorico/VistaBalayan_ETL_Unit_Tests), Member 1 (extraction).
+- Fixture logs, if retained locally: `datasets/success/logs/` and `datasets/failed/logs/`.
