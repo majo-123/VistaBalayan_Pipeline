@@ -165,3 +165,41 @@ class Member1Cases(unittest.TestCase):
         self.assertEqual(stats["records_rejected"], 1)
 
 #MAJO
+class Member2Cases(unittest.TestCase):
+    def test_T3_data_type_conversion(self):
+        accepted, rejected, _ = transform([dict(VIS, report_date="2026/01/02", male_visitors="03")])
+        self.assertEqual(rejected, [])
+        self.assertEqual(accepted[0]["report_date"], "2026-01-02")
+        self.assertEqual(accepted[0]["male_visitors"], 3)
+
+    def test_T4_data_standardization(self):
+        accepted, rejected, _ = transform([dict(EST, type="  hotel ", status=" active ")], "establishments")
+        self.assertEqual(rejected, [])
+        self.assertEqual((accepted[0]["type"], accepted[0]["status"]), ("HOTEL", "ACTIVE"))
+
+    def test_T5_invalid_data_handling(self):
+        accepted, rejected, _ = transform([dict(VIS, total_visitors="not-a-number")])
+        self.assertEqual(accepted, [])
+        self.assertEqual(rejected[0]["rule_id"], "C-07")
+        self.assertIn("total_visitors", rejected[0]["quarantine_reason"])
+
+    def test_T6_duplicate_record_handling(self):
+        accepted, rejected, stats = transform([VIS, dict(VIS)])
+        self.assertEqual([row["id"] for row in accepted], ["v1"])
+        self.assertEqual(rejected[0]["rule_id"], "C-05")
+        self.assertEqual(stats["records_rejected"], 1)
+
+    def test_L1_successful_data_preparation_for_loading(self):
+        """Only target columns are selected, in schema order, before insertion."""
+        columns = [col for col in LOAD_COLUMNS["visitor_reports"] if col in {"visitor_report_id", "establishment_id", "report_date", "total_visitors"}]
+        conn = FakeConnection()
+        inserted, updated = insert_or_update(conn, "visitor_reports", columns, [{"visitor_report_id": "v1", "establishment_id": "e1", "report_date": "2026-01-02", "total_visitors": "5", "extra": "ignored"}], "visitor_report_id", "BATCH")
+        self.assertEqual((inserted, updated), (1, 0))
+        self.assertNotIn("extra", conn.statements[-1][0])
+        self.assertIn("batch_id", conn.statements[-1][0])
+
+    def test_L2_existing_record_validation(self):
+        conn = FakeConnection(existing=True)
+        inserted, updated = insert_or_update(conn, "establishments", ["establishment_id", "establishment_name"], [{"establishment_id": "e1", "establishment_name": "Stay"}], "establishment_id", "BATCH")
+        self.assertEqual((inserted, updated), (0, 1))
+        self.assertFalse(any(sql.startswith("INSERT INTO") for sql, _ in conn.statements))
