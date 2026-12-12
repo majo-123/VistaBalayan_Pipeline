@@ -14,9 +14,9 @@ Copy-Item .env.example .env
 py -3.13 -m unittest discover -s test -p 'test_*.py' -v
 ```
 
-The 19 SQA tests use mocks. They do not establish that your live source can be read. **Do not overwrite an existing `.env` with the copy command.**
+The seven local SQA tests use mocks. They do not establish that your live source can be read. **Do not overwrite an existing `.env` with the copy command.**
 
-### Run the 19 SQA unit tests
+### Run the seven local SQA unit tests
 
 ```powershell
 cd C:\Users\banco\VistaBalayan_Pipeline
@@ -24,7 +24,7 @@ py -3.13 -m unittest discover -s test -p "test_*.py" -v
 
 ```
 
-Expected final line: `Ran 19 tests` followed by `OK`. This uses only mocks and temporary files; it does **not** run extraction or change the loaded database.
+Expected final line: `Ran 7 tests` followed by `OK`. This uses only mocks and temporary files; it does **not** run extraction or change the loaded database. The other member cases remain in the separate private SQA repository.
 
 
 ## A. Live source, step by step: extraction → staging → transformation → loading
