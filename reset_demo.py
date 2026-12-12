@@ -21,15 +21,15 @@ TRANSFORM_FILES = (
 DATABASES = (
     "pipeline/processed/vistabalayan_staging.sqlite",
     "pipeline/processed/fixture-staging-absent.sqlite",
+    "pipeline/loaded/vistabalayan_reporting.sqlite",
 )
-REPORTING_TARGET = "pipeline/loaded/vistabalayan_reporting.sqlite"
 
 
-def candidates(include_reporting_target: bool = False) -> list[Path]:
+def candidates() -> list[Path]:
     paths: set[Path] = set()
     for table in TABLES:
         paths.add(ROOT / "pipeline/raw" / f"{table}.csv")
-    for database in (*DATABASES, *((REPORTING_TARGET,) if include_reporting_target else ())):
+    for database in DATABASES:
         base = ROOT / database
         paths.update((base, Path(str(base) + "-wal"), Path(str(base) + "-shm"), Path(str(base) + "-journal")))
     for output in (ROOT / "pipeline/transformed", ROOT / "pipeline/transformed/failed-demo"):
@@ -48,10 +48,8 @@ def candidates(include_reporting_target: bool = False) -> list[Path]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Preview/reset generated ETL demo outputs (never fixtures or .env)")
     parser.add_argument("--apply", action="store_true", help="Delete the listed files after review; default is preview only")
-    parser.add_argument("--include-reporting-target", action="store_true",
-                        help="Also include the published reporting SQLite database; back it up and stop the dashboard/scheduler first")
     args = parser.parse_args()
-    files = candidates(include_reporting_target=args.include_reporting_target)
+    files = candidates()
     if not files:
         print("No recognized generated demo files found.")
         return 0
@@ -63,7 +61,7 @@ def main() -> int:
             path.unlink()
         print("Removed listed generated files. Fixtures, .env, and tracked handovers were not touched.")
     else:
-        print("Back up any run evidence you need and stop the dashboard before --apply. The published reporting target is protected unless --include-reporting-target is explicitly supplied.")
+        print("The reporting SQLite is included in --apply. Back it up and stop the dashboard/scheduler first. .env, datasets/, and scheduled run evidence are preserved.")
     return 0
 
 

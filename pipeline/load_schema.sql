@@ -1,6 +1,3 @@
--- Lab 5 target/audit contract (SQLite-compatible subset).
--- Production PostgreSQL deployment should translate TEXT types and add the
--- configured reporting schema without changing the batch contract.
 CREATE TABLE IF NOT EXISTS load_log (
   run_id TEXT PRIMARY KEY,
   transformation_run_id TEXT NOT NULL,
