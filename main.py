@@ -24,6 +24,7 @@ from pipeline.load import load as load_stage
 from pipeline.extraction_state import load_watermark, save_watermark
 from pipeline.source_schema import validate_source_contract
 from pipeline.retention import apply_retention
+from pipeline.console_report import read_back_target, render_pipeline_result, render_member_tests, run_member_tests
 
 
 def command_test_connection(args: argparse.Namespace) -> dict:
@@ -104,6 +105,16 @@ def command_retention(args: argparse.Namespace) -> dict:
 
 
 def command_all(args: argparse.Namespace) -> dict:
+    def progress(stage: str, outcome: dict | None = None) -> None:
+        if getattr(args, "detailed", False):
+            if outcome is None:
+                print(f"RUNNING: {stage}", flush=True)
+            else:
+                status = outcome.get("overall_status", outcome.get("status", "NOT REPORTED"))
+                decision = outcome.get("acceptance_decision")
+                print(f"COMPLETED: {stage} | status={status}" + (f" | decision={decision}" if decision else ""), flush=True)
+
+    progress("Extraction")
     client = create_client(args.env)
     tables = tuple(args.tables) if args.tables else DEFAULT_TABLES
     extraction = export_all_tables(
@@ -125,16 +136,22 @@ def command_all(args: argparse.Namespace) -> dict:
             extraction.setdefault("issues", []).extend(contract["issues"])
             extraction["acceptance_decision"] = "REJECTED"
     Path(extraction["log_path"]).write_text(json.dumps(extraction, indent=2), encoding="utf-8")
+    progress("Extraction", extraction)
     if extraction["acceptance_decision"] != "APPROVED":
         return {"overall_status": "FAIL", "stage": "extract_csv", "extraction": extraction}
+    progress("Staging")
     sqlite_result = build_sqlite(args.config, raw_dir=args.raw_dir, sqlite_output=args.sqlite_output,
                                  log_dir=args.log_dir, extraction_log=Path(extraction["log_path"]))
+    progress("Staging", sqlite_result)
     if sqlite_result["overall_status"] != "PASS":
         return {"overall_status": "FAIL", "stage": "build_sqlite", "extraction": extraction, "sqlite": sqlite_result}
+    progress("Staging validation")
     validation = validate_sqlite(args.config, sqlite_path=args.sqlite_output, log_dir=args.log_dir)
+    progress("Staging validation", validation)
     if validation["overall_status"] != "PASS":
         return {"overall_status": "FAIL", "stage": "validate", "extraction": extraction, "sqlite": sqlite_result, "validation": validation}
     handover = Path(sqlite_result["handover_path"])
+    progress("Transformation")
     transformation = transform_stage(
         sqlite_path=args.sqlite_output,
         raw_dir=args.raw_dir,
@@ -143,9 +160,12 @@ def command_all(args: argparse.Namespace) -> dict:
         parent_run_id=extraction["pipeline_run_id"],
         stage1_results=handover,
     )
+    progress("Transformation", transformation)
     if transformation.get("overall_status") != "PASS":
         return {"overall_status": "FAIL", "stage": "transform", "extraction": extraction, "sqlite": sqlite_result, "validation": validation, "transformation": transformation}
+    progress("Loading")
     load_result = load_stage(args.transform_output, args.transform_output / "handover.json", args.load_target, args.load_log_dir)
+    progress("Loading", load_result)
     return {
         "overall_status": "PASS" if load_result.get("status") == "SUCCESS" else "FAIL",
         "stage": "complete",
@@ -241,8 +261,12 @@ def build_parser() -> argparse.ArgumentParser:
     all_parser.add_argument("--load-log-dir", default=Path("pipeline/load_logs"), type=Path)
     all_parser.add_argument("--source-schema", type=Path)
     all_parser.add_argument("--source-constraints", type=Path)
+    all_parser.add_argument("--detailed", action="store_true", help="Print sanitized stage-by-stage results instead of JSON")
+    all_parser.add_argument("--run-tests", action="store_true", help="After a successful detailed run, execute the local three-member SQA suite")
     add_common_paths(all_parser)
     all_parser.set_defaults(func=command_all)
+
+    tests_parser = subparsers.add_parser("unit-tests", help="Show per-case local SQA results without running ETL")
 
     return parser
 
@@ -250,7 +274,30 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == "unit-tests":
+        tests = run_member_tests(Path(__file__).resolve().parent / "test")
+        print(render_member_tests(tests))
+        return 0 if tests["success"] else 1
+    if args.command == "all" and args.run_tests and not args.detailed:
+        parser.error("--run-tests requires --detailed so test results remain separate from JSON output")
     result = args.func(args)
+    if args.command == "all" and args.detailed:
+        readback = None
+        if result.get("load", {}).get("status") == "SUCCESS":
+            readback = read_back_target(args.load_target, result.get("transformation", {}).get("batch_id", ""), result["load"])
+        print(render_pipeline_result(result, source_mode="LIVE SOURCE (configured .env)", target=args.load_target, readback=readback))
+        if args.run_tests:
+            if result.get("overall_status") == "PASS" and readback is not None and readback["status"] == "PASS":
+                tests = run_member_tests(Path(__file__).resolve().parent / "test")
+                print(render_member_tests(tests))
+                if not tests["success"]:
+                    return 1
+            else:
+                print("UNIT TESTS: NOT RUN (pipeline did not complete and pass target read-back).")
+        if readback is not None and readback["status"] != "PASS":
+            print("FINAL VERIFICATION STATUS: FAIL (loaded target did not reconcile).")
+            return 1
+        return 0 if result.get("overall_status") == "PASS" else 1
     print(json.dumps(result, indent=2))
     return 0 if result.get("overall_status", result.get("status")) in {"PASS", "SUCCESS"} else 1
 

@@ -102,6 +102,18 @@ py -3.13 main.py all
 
 Check that the returned JSON ends with `"overall_status": "PASS"` and `"stage": "complete"`. On a rejected/manual-review extraction or transformation, `all` stops before loading and exits nonzero. Its default output is `pipeline/loaded/vistabalayan_reporting.sqlite`. If you need the longer command with explicit paths, use `py -3.13 main.py all --help`; the defaults above are identical to those paths. Then continue to **D. Dashboard**.
 
+### Detailed console output and unit tests
+
+From the repository root in PowerShell, run **unit tests only** (no source extraction or ETL load):
+
+```powershell
+py -3.13 -B main.py unit-tests
+```
+
+This prints each member's actual test-case outcome and group totals. These tests use mocks, fixtures, and temporary SQLite; they are not evidence of a live ETL run.
+
+For a **live-source ETL run** with stage-by-stage console output, use `py -3.13 -B main.py all --detailed`. Add `--run-tests` only when you also want the unit tests after a successful load and target read-back. Without `--detailed`, `all` retains JSON output. Do not run `all` merely to preview the format: it reads the configured source and writes local ETL outputs.
+
 ## C. Offline dataset demonstrations (no Supabase access)
 
 The `datasets/` folder is **local only and is not published in this repository**. The following offline commands work only if you already have the authorized local synthetic fixtures in `datasets/success/` and `datasets/failed/`, including their Stage 1 handovers. They start at **transformation**, not extraction, and do not prove a live extraction works. Use the success batch to put demo data on the dashboard; the failed-quality batch must **not** be loaded. The missing staging path forces transformation to read the fixture raw CSVs.
