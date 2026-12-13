@@ -1,4 +1,3 @@
-
 # Stage 3: Data Load Documentation
 
 ## Objective
@@ -11,18 +10,18 @@ This stage uses scheduled batch processing only and does not perform data extrac
 
 ### 1.1 Load Input
 
-The Load Stage receives only the approved datasets produced by the Transformation Stage. The current transformation output is stored in `pipeline/processed/vistabalayan_staging.sqlite`, which serves as the handover source for the proposed loading process.
+The Load Stage receives only the approved datasets produced by the Transformation Stage. The current transformation output is stored in `pipeline/transformed/`, which contains the four transformed CSV files used as the handover source.
 
 The transformed datasets must be accompanied by metadata containing the transformation run ID, batch ID, batch window, record counts, validation results, and available checksums.
 
 | **Transformed Dataset / Table** | **Target Table** |
 | -------------------------------- | -------------------------------- |
-| establishments | warehouse.establishments |
-| visitor_reports | warehouse.visitor_reports |
-| accommodation_reports | warehouse.accommodation_reports |
-| room_occupancy_details | warehouse.room_occupancy_details |
+| establishments | reporting.establishments |
+| visitor_reports | reporting.visitor_reports |
+| accommodation_reports | reporting.accommodation_reports |
+| room_occupancy_details | reporting.room_occupancy_details |
 
-**Proposed Input Location:** `pipeline/processed/vistabalayan_staging.sqlite`
+**Proposed Input Location:** `pipeline/transformed/`
 
 The actual input tables and record counts must be identified through the approved Transformation Stage output and its handover metadata.
 
@@ -32,7 +31,9 @@ The actual input tables and record counts must be identified through the approve
 | Extraction Run ID | Referenced from the Extraction Stage metadata |
 | Batch ID | BATCH-20261009 |
 | Batch Window | Inherited from the Extraction Stage |
-| Handover Status | APPROVED |
+| Transformation Status | SUCCESS |
+| Validation Results | PASS |
+| Handover Decision | APPROVED (derived from successful validation) |
 | Snapshot Type | Based on the approved transformation output |
 
 The Transformation Stage must provide the approved datasets with their corresponding validation results and record counts. The loading process must verify that the input matches the handover metadata before proceeding.
@@ -47,7 +48,7 @@ The Load Stage must not re-extract source data or repeat any transformation proc
 | Purpose | Store validated tourism datasets for reporting, dashboards, and historical analysis |
 | Database Management System | PostgreSQL (proposed) |
 | Target Database | vistabalayan_warehouse (proposed) |
-| Target Schema | warehouse |
+| Target Schema | reporting |
 | Audit Schema | pipeline_audit |
 | Processing Type | Batch Processing |
 
@@ -63,12 +64,12 @@ The proposed PostgreSQL target is separate from the application's existing Postg
 | Proposed Load Script | `pipeline/load.py` |
 | Load Frequency | Daily |
 | Proposed Load Schedule | 4:00 AM, Philippine Standard Time |
-| Load Method | Bulk loading through PostgreSQL COPY and SQL INSERT |
+| Load Method | PostgreSQL COPY into temporary staging tables, followed by INSERT ON CONFLICT DO UPDATE |
 | Write Strategy | Batch-based loading with transaction control |
 | Expected Record Count | Based on the approved Transformation Stage metadata |
 | Expected Completion Time | Within 30 minutes |
 
-The loading process begins only after the Transformation Stage has completed its validation and received an approved handover status.
+The loading process begins only after Transformation has status `SUCCESS` and required validations `PASS`. Approval is automatic. If Extraction or Transformation fails, Load is not executed. The proposed daily schedule does not override this dependency. All example identifiers and counts are illustrative.
 
 The transformed datasets are first loaded into temporary staging tables for structural and record-count validation. Once the staging data passes the required checks, the validated records are transferred to their corresponding target tables.
 
@@ -96,7 +97,7 @@ The proposed target tables must follow the approved Transformation Stage data co
 - Only approved transformed datasets from the Transformation Stage are accepted for loading.
 - The Transformation Stage must provide complete handover metadata, including transformation run ID, batch ID, record counts, and validation results.
 - The proposed PostgreSQL reporting database must be available before loading begins.
-- The proposed database role, `vistabalayan_loader`, must have the required permissions to access staging tables, insert or update target records, and write load audit information.
+- The proposed database role, `vistabalayan_loader`, must have the required SELECT, INSERT, UPDATE, schema usage, temporary table and audit-writing privileges.
 - The loader must not have unnecessary administrative privileges or permission to modify the operational source database.
 - Database credentials must be stored securely using environment variables and must not be included in the repository.
 - Loading may be affected by database connection failures, storage limitations, database locks, or large data volumes.
@@ -110,13 +111,13 @@ The proposed target tables must follow the approved Transformation Stage data co
 - The proposed target database, schema, loading script, schedule, and write strategy must be verified before actual implementation.
 
 
-# 2. Target Tables and Column Specification
+## 2. Target Tables and Column Specification
 
 The Data Load Stage uses four target tables in the proposed VistaBalayan Reporting Database under the `reporting` schema. These tables receive the approved transformed CSV datasets from the Transformation Stage. The target structure preserves the original identifiers and foreign key relationships to maintain data traceability and consistency.
 
 The target tables are classified as staging tables because the pipeline retains the existing relational structure instead of creating separate dimension and fact tables.
 
-## 2.1 Target Table Summary
+### 2.1 Target Table Summary
 
 | Table Name | Type | Primary Key | Foreign Keys | Key Constraints | Purpose |
 |---|---|---|---|---|---|
@@ -125,7 +126,7 @@ The target tables are classified as staging tables because the pipeline retains 
 | `reporting.accommodation_reports` | Staging | `id` | `establishment_id` → `reporting.establishments(id)` | `id` PRIMARY KEY; `report_date` NOT NULL; `total_rooms` NOT NULL; count columns DEFAULT 0 | Stores accommodation reports and guest statistics for occupancy and accommodation analysis. |
 | `reporting.room_occupancy_details` | Staging | `id` | `accommodation_report_id` → `reporting.accommodation_reports(id)` | `id` PRIMARY KEY; `room_type` NOT NULL; count columns DEFAULT 0 | Stores room-level occupancy information for detailed accommodation monitoring. |
 
-## 2.2 `reporting.establishments`
+### 2.2 `reporting.establishments`
 
 **Table Type:** Staging
 
@@ -137,21 +138,26 @@ The target tables are classified as staging tables because the pipeline retains 
 | `name` | VARCHAR(150) | NOT NULL | Name of the tourism establishment. |
 | `type` | VARCHAR(50) | NOT NULL | Establishment classification, such as hotel, resort, or other tourism service. |
 | `address` | TEXT | — | Location or address of the establishment. |
+| `records_not_committed` | Non-rejected records not committed after rollback | `0` |
+| `acceptance_decision` | Automatic acceptance result | `APPROVED` |
+| `validation_details` | Individual check results and warnings | `PASS` |
+| `retry_count` | Retry attempts | `0` |
 | `status` | TEXT | — | Identifies the establishment's current status. |
 | `reporting_mode` | TEXT | — | Identifies the reporting type handled by the establishment. |
 | `total_rooms` | INTEGER | DEFAULT 0 | Total number of rooms for accommodation establishments. |
+| `batch_id` | TEXT | NOT NULL | Latest successful load batch identifier. |
 
 **Load Dependencies:**
 
 - Match Key: `id`
-- Batch ID Column: `batch_id` (proposed load-control column; not included in the current transformed CSV contract).
+- Batch ID Column: `batch_id` (proposed TEXT NOT NULL column populated from handover metadata, not from the CSV).
 - History Columns: Not applicable. SCD Type 2 is not used because the pipeline preserves establishment records without implementing historical dimension tracking.
 - Foreign Key Dependencies: None.
 - Indexes: Primary key index on `id`; an index on `type` may be added to support establishment classification queries.
 
 **Reason for Inclusion:** Establishment information is required to identify tourism establishments and connect visitor and accommodation reports to their corresponding establishments.
 
-## 2.3 `reporting.visitor_reports`
+### 2.3 `reporting.visitor_reports`
 
 **Table Type:** Staging
 
@@ -160,7 +166,7 @@ The target tables are classified as staging tables because the pipeline retains 
 | Column | Data Type | Key / Constraint | Description |
 |---|---|---|---|
 | `id` | UUID | PRIMARY KEY | Unique identifier for each visitor report. |
-| `establishment_id` | UUID | FOREIGN KEY → `establishments.id` | Identifies the establishment that submitted the report. |
+| `establishment_id` | UUID | NOT NULL; FOREIGN KEY → `establishments.id` | Identifies the establishment that submitted the report. |
 | `report_date` | DATE | NOT NULL | Date covered by the visitor report. |
 | `male_visitors` | INTEGER | DEFAULT 0 | Number of male visitors. |
 | `female_visitors` | INTEGER | DEFAULT 0 | Number of female visitors. |
@@ -169,18 +175,19 @@ The target tables are classified as staging tables because the pipeline retains 
 | `municipality` | VARCHAR(100) | — | Municipality of visitor origin, if available. |
 | `province` | VARCHAR(100) | — | Province of visitor origin, if available. |
 | `country` | VARCHAR(100) | — | Country of visitor origin, if available. |
+| `batch_id` | TEXT | NOT NULL | Latest successful load batch identifier. |
 
 **Load Dependencies:**
 
 - Match Key: `id`
-- Batch ID Column: `batch_id` (proposed load-control column; not included in the current transformed CSV contract).
+- Batch ID Column: `batch_id` (proposed TEXT NOT NULL column populated from handover metadata, not from the CSV).
 - History Columns: Not applicable. SCD Type 2 is not implemented.
 - Foreign Key: `establishment_id` references `reporting.establishments(id)`.
 - Indexes: Primary key index on `id`; indexes on `establishment_id` and `report_date` may be added for report retrieval and date-based analysis.
 
 **Reason for Inclusion:** Visitor reports provide the primary data needed to monitor visitor volume, compare reporting periods, and analyze visitor origins.
 
-## 2.4 `reporting.accommodation_reports`
+### 2.4 `reporting.accommodation_reports`
 
 **Table Type:** Staging
 
@@ -189,7 +196,7 @@ The target tables are classified as staging tables because the pipeline retains 
 | Column | Data Type | Key / Constraint | Description |
 |---|---|---|---|
 | `id` | UUID | PRIMARY KEY | Unique identifier for each accommodation report. |
-| `establishment_id` | UUID | FOREIGN KEY → `establishments.id` | Identifies the accommodation establishment that submitted the report. |
+| `establishment_id` | UUID | NOT NULL; FOREIGN KEY → `establishments.id` | Identifies the accommodation establishment that submitted the report. |
 | `report_date` | DATE | NOT NULL | Date covered by the accommodation report. |
 | `total_rooms` | INTEGER | NOT NULL | Total available rooms reported for the period. |
 | `occupied_rooms` | INTEGER | DEFAULT 0 | Number of occupied rooms. |
@@ -197,18 +204,19 @@ The target tables are classified as staging tables because the pipeline retains 
 | `guest_nights` | INTEGER | DEFAULT 0 | Total guest nights during the report period. |
 | `foreign_guest_check_ins` | INTEGER | DEFAULT 0 | Number of foreign guest check-ins. |
 | `foreign_guest_nights` | INTEGER | DEFAULT 0 | Number of foreign guest nights. |
+| `batch_id` | TEXT | NOT NULL | Latest successful load batch identifier. |
 
 **Load Dependencies:**
 
 - Match Key: `id`
-- Batch ID Column: `batch_id` (proposed load-control column; not included in the current transformed CSV contract).
+- Batch ID Column: `batch_id` (proposed TEXT NOT NULL column populated from handover metadata, not from the CSV).
 - History Columns: Not applicable. SCD Type 2 is not implemented.
 - Foreign Key: `establishment_id` references `reporting.establishments(id)`.
 - Indexes: Primary key index on `id`; indexes on `establishment_id` and `report_date` may be added for accommodation reporting and historical retrieval.
 
 **Reason for Inclusion:** Accommodation reports provide the room capacity, occupancy, and guest statistics required for accommodation performance monitoring and tourism analysis.
 
-## 2.5 `reporting.room_occupancy_details`
+### 2.5 `reporting.room_occupancy_details`
 
 **Table Type:** Staging
 
@@ -217,24 +225,25 @@ The target tables are classified as staging tables because the pipeline retains 
 | Column | Data Type | Key / Constraint | Description |
 |---|---|---|---|
 | `id` | UUID | PRIMARY KEY | Unique identifier for each room occupancy detail record. |
-| `accommodation_report_id` | UUID | FOREIGN KEY → `accommodation_reports.id` | Identifies the related accommodation report. |
+| `accommodation_report_id` | UUID | NOT NULL; FOREIGN KEY → `accommodation_reports.id` | Identifies the related accommodation report. |
 | `room_type` | VARCHAR(100) | NOT NULL | Type or category of room. |
 | `number_of_rooms` | INTEGER | DEFAULT 0 | Number of rooms under the room type. |
 | `occupied_rooms` | INTEGER | DEFAULT 0 | Number of occupied rooms under the room type. |
 | `check_ins` | INTEGER | DEFAULT 0 | Number of check-ins for the room type. |
 | `guest_nights` | INTEGER | DEFAULT 0 | Number of guest nights for the room type. |
+| `batch_id` | TEXT | NOT NULL | Latest successful load batch identifier. |
 
 **Load Dependencies:**
 
 - Match Key: `id`
-- Batch ID Column: `batch_id` (proposed load-control column; not included in the current transformed CSV contract).
+- Batch ID Column: `batch_id` (proposed TEXT NOT NULL column populated from handover metadata, not from the CSV).
 - History Columns: Not applicable. SCD Type 2 is not implemented.
 - Foreign Key: `accommodation_report_id` references `reporting.accommodation_reports(id)`.
 - Indexes: Primary key index on `id`; an index on `accommodation_report_id` may be added to support report-level occupancy retrieval.
 
 **Reason for Inclusion:** Room occupancy details provide more specific accommodation information and support room-type occupancy analysis.
 
-## 2.6 Keys, Relationships, and Load Considerations
+### 2.6 Keys, Relationships, and Load Considerations
 
 The target tables preserve the primary and foreign key relationships established in the source and transformation stages.
 
@@ -251,24 +260,24 @@ The loading order follows the parent-to-child relationships:
 3. `reporting.accommodation_reports`
 4. `reporting.room_occupancy_details`
 
-The original UUID identifiers are retained as primary keys. No additional surrogate keys or SCD Type 2 history columns are defined because the current pipeline does not implement a dimensional model or historical dimension tracking.
+The original UUID identifiers are retained as primary keys. Proposed CHECK constraints enforce non-negative visitor, guest and room counts. Exact columns, types and constraints must be verified against the actual CSV contract. Historical batch membership is stored separately in audit metadata. No additional surrogate keys or SCD Type 2 history columns are defined because the current pipeline does not implement a dimensional model or historical dimension tracking.
 
-# 3. Load Strategy and Rules
+## 3. Load Strategy and Rules
 
 The Data Load Stage uses incremental loading to transfer approved transformed datasets into the VistaBalayan Reporting Database. Existing records are identified using their original primary keys. New records are inserted, while existing records are updated through upsert operations. The process follows the parent-child table relationships and uses a single transaction for the entire batch to prevent partial loading.
 
-## 3.1 Load Strategy per Target Table
+### 3.1 Load Strategy per Target Table
 
 | Table | Load Type | Write Logic | Match Key | On Failure |
 |---|---|---|---|---|
 | `reporting.establishments` | Incremental | Upsert (SCD Type 1) | `id` | Roll back entire batch, stop batch |
-| `reporting.visitor_reports` | Incremental | Upsert (SCD Type 1) | `id` | Roll back entire batch, stop batch |
-| `reporting.accommodation_reports` | Incremental | Upsert (SCD Type 1) | `id` | Roll back entire batch, stop batch |
-| `reporting.room_occupancy_details` | Incremental | Upsert (SCD Type 1) | `id` | Roll back entire batch, stop batch |
+| `reporting.visitor_reports` | Incremental | Upsert | `id` | Roll back entire batch, stop batch |
+| `reporting.accommodation_reports` | Incremental | Upsert | `id` | Roll back entire batch, stop batch |
+| `reporting.room_occupancy_details` | Incremental | Upsert | `id` | Roll back entire batch, stop batch |
 
-## 3.2 Handling of Changing Data
+### 3.2 Handling of Changing Data
 
-The target tables use SCD Type 1, where existing records are overwritten with the latest approved transformed values. Previous versions are not retained because the current pipeline does not implement historical dimension tracking or SCD Type 2 columns.
+Establishment attributes use SCD Type 1; report tables use ordinary primary-key upserts. Existing records are overwritten with the latest validated transformed values. Previous versions are not retained because the current pipeline does not implement historical dimension tracking or SCD Type 2 columns.
 
 The following rules apply:
 
@@ -278,7 +287,7 @@ The following rules apply:
 - **Late-arriving records:** Loaded using their original identifiers and report dates when included in an approved transformation batch.
 - **Schema differences:** The batch is rejected when required columns are missing, data types are incompatible, or the input schema does not match the target specification.
 
-## 3.3 Load Order and Dependencies
+### 3.3 Load Order and Dependencies
 
 The target tables are loaded according to their foreign key relationships to ensure that parent records are available before dependent records.
 
@@ -291,29 +300,29 @@ The target tables are loaded according to their foreign key relationships to ens
 
 Records with missing or unmatched foreign key references are rejected during validation. The pipeline does not automatically create Unknown records because it preserves the original source identifiers and relationships.
 
-## 3.4 Transaction and Rollback Handling
+### 3.4 Transaction and Rollback Handling
 
-The entire batch is loaded within one database transaction. The transaction is committed only after all four target tables have been loaded successfully and their required constraints have been satisfied.
+The entire batch is loaded within one database transaction. The transaction is committed only after all four target tables have been loaded successfully, post-load checks and reconciliation pass, and successful audit information has been written within the transaction.
 
 If a critical error occurs during loading, the entire transaction is rolled back and the batch is stopped. This prevents partially loaded records from remaining in the target database. The error details and affected batch are recorded in the proposed pipeline audit metadata.
 
-## 3.5 Rerun and Idempotency
+### 3.5 Rerun and Idempotency
 
 The loading process uses upsert operations with the original primary key (`id`) as the match key. This prevents duplicate records when the same transformed batch is processed more than once.
 
-- **Successful rerun:** Existing records are updated instead of duplicated.
+- **Previously successful batch:** Skip execution without modifying target records.
 - **Failed batch:** The transaction is rolled back before the batch is retried.
-- **Corrected batch:** The corrected approved dataset is processed again using the same match keys.
+- **Corrected batch:** Require a new validated transformation handover and identifiable batch; use the same record match keys.
 - **Batch tracking:** The batch ID and transformation run ID are recorded in the audit metadata for traceability.
 
-The process does not use delete-by-batch-ID because the current transformed CSV datasets do not contain a `batch_id` column.
+The process does not delete by batch ID. The proposed target batch_id tracks the latest batch only. Prevent concurrent execution of the same batch; each failed retry receives a unique run ID.
 
 
-# 4. Pre-Load Validation Checks
+## 4. Pre-Load Validation Checks
 
 The Pre-Load Validation Stage performs checks before writing approved transformed datasets into the VistaBalayan Reporting Database. These checks ensure that the target database is accessible, the target tables match the expected data structure, and the incoming datasets satisfy the requirements of the Transformation Stage handover. Loading proceeds only when all critical checks pass.
 
-## 4.1 Pre-Load Validation Checklist
+### 4.1 Pre-Load Validation Checklist
 
 | Check Name | Target | Purpose | Validation Criteria | Severity |
 |---|---|---|---|---|
@@ -322,65 +331,70 @@ The Pre-Load Validation Stage performs checks before writing approved transforme
 | Target Table Existence | `reporting` schema | Ensure all required target tables are available. | `establishments`, `visitor_reports`, `accommodation_reports`, and `room_occupancy_details` exist. | Critical |
 | Schema Match | All target tables | Prevent column and data type mismatches during loading. | All required columns exist and their data types match the approved target data contract. | Critical |
 | Handover Completeness | Transformation handover metadata | Ensure all required input files and metadata are provided. | Four transformed CSV files, transformation run ID, extraction run ID, batch ID, batch window, record counts, and validation summary are available. | Critical |
-| Handover Status | Transformation handover metadata | Ensure only approved transformed datasets are loaded. | Handover status is `APPROVED`. | Critical |
+| Handover Status | Transformation handover metadata | Ensure only approved transformed datasets are loaded. | Transformation status is `SUCCESS` and required validations are `PASS` (automatic approval). | Critical |
 | Input Record Count | Four transformed CSV datasets | Confirm that incoming records match the approved transformation metadata. | Actual CSV record counts match the corresponding expected output record counts in the handover metadata. | Critical |
 | Primary Key Validation | All target tables | Prevent duplicate or missing record identifiers. | Primary key values are present and unique within each input dataset. | Critical |
-| Foreign Key Validation | Visitor, accommodation, and room occupancy tables | Ensure dependent records reference existing parent records. | Every `establishment_id` matches an establishment record, and every `accommodation_report_id` matches an accommodation report record. | Critical |
+| Foreign Key Validation | Visitor, accommodation, and room occupancy tables | Ensure dependent records reference existing parent records. | Every required foreign key matches a parent in the incoming batch or existing target. | Critical |
 | Required Field Validation | All target tables | Prevent records with missing required values. | All columns defined as NOT NULL contain valid values. | Critical |
 | Data Type Validation | All transformed CSV datasets | Prevent incompatible values from being written into target columns. | Incoming values can be converted to their corresponding target data types without errors. | Critical |
 | Storage Availability | PostgreSQL reporting database | Ensure sufficient storage is available for the incoming batch. | Available database storage meets the estimated storage requirement for the batch. | Critical |
+| Audit Availability | `pipeline_audit` | Ensure traceability | Audit storage is writable | Critical |
 | Duplicate Batch Check | Proposed `pipeline_audit.load_log` | Prevent an already successful batch from being loaded again unintentionally. | The batch ID has no existing load record with `SUCCESS` status. | Critical |
 | Batch Metadata Consistency | Transformation handover metadata | Ensure batch identification and reporting period are consistent. | Transformation run ID, parent extraction run ID, batch ID, and batch window are present and consistent across the handover. | Critical |
 
-## 4.2 Validation Rules and Load Decision
+### 4.2 Validation Rules and Load Decision
 
 The load process follows these rules after performing the pre-load checks:
 
 - **Critical checks:** Any failed critical check stops the loading process. No records are written to the target tables.
 - **Non-critical checks:** Warnings are recorded in the pipeline audit metadata but do not stop loading when the required conditions are satisfied.
-- **Handover approval:** Only datasets with `APPROVED` status are accepted. Datasets marked `MANUAL_REVIEW`, `REJECTED`, or `FAILED` are not eligible for loading.
+- **Handover approval:** Only successful, validated transformation outputs are accepted. Failed or incomplete upstream outputs are not eligible for loading.
 - **Record count verification:** The actual number of records in each transformed CSV file must match the expected output count in the approved handover metadata.
-- **Duplicate batch prevention:** A batch previously recorded with `SUCCESS` status must not be loaded again as a new batch execution.
+- **Duplicate batch prevention:** A batch previously recorded with `SUCCESS` status is skipped without target changes.
 - **Validation failure:** Failed checks must be recorded with the affected target, validation result, and error details for correction before retrying.
 
 
-# 5. Post-Load Validation and Reconciliation
+## 5. Post-Load Validation and Reconciliation
 
 The Post-Load Validation Stage verifies whether the approved transformed datasets were successfully and accurately written into the VistaBalayan Reporting Database. It checks record counts, primary key uniqueness, referential integrity, required fields, and data consistency between the incoming batch and target tables.
 
-These checks are performed after loading without introducing additional data cleaning or business transformations. Any detected issues are documented and handled according to the error-handling procedures in Section 8.
+These checks are performed after upserts but before transaction commit without introducing additional data cleaning or business transformations. Any detected issues are documented and handled according to the error-handling procedures in Section 8.
 
-## 5.1 Post-Load Validation Checklist
+### 5.1 Post-Load Validation Checklist
 
 | Check Name | Target | Purpose | Validation Criteria | Severity |
 |---|---|---|---|---|
 | Record Reconciliation | All four target tables | Detect missing, rejected, or extra records during loading. | Records received = records loaded + records rejected. Records rejected during the Transformation Stage are excluded. | Critical |
 | Batch Row Count | All four target tables | Confirm that the expected records were loaded for the batch. | Number of records loaded for each table matches the approved transformation handover count, accounting for any load-level rejected records. | Critical |
 | Primary Key Uniqueness | `establishments.id`, `visitor_reports.id`, `accommodation_reports.id`, `room_occupancy_details.id` | Prevent duplicate records in the target tables. | Duplicate primary key count = 0. | Critical |
-| Referential Integrity | `visitor_reports.establishment_id` | Ensure visitor reports reference valid establishments. | All non-null foreign key values match `establishments.id`. | Critical |
-| Referential Integrity | `accommodation_reports.establishment_id` | Ensure accommodation reports reference valid establishments. | All non-null foreign key values match `establishments.id`. | Critical |
-| Referential Integrity | `room_occupancy_details.accommodation_report_id` | Ensure room occupancy details reference valid accommodation reports. | All non-null foreign key values match `accommodation_reports.id`. | Critical |
+| Referential Integrity | `visitor_reports.establishment_id` | Ensure visitor reports reference valid establishments. | All required foreign key values match `establishments.id`. | Critical |
+| Referential Integrity | `accommodation_reports.establishment_id` | Ensure accommodation reports reference valid establishments. | All required foreign key values match `establishments.id`. | Critical |
+| Referential Integrity | `room_occupancy_details.accommodation_report_id` | Ensure room occupancy details reference valid accommodation reports. | All required foreign key values match `accommodation_reports.id`. | Critical |
 | Required Field Validation | Required columns in all target tables | Ensure required data is not missing after loading. | Number of NULL values in NOT NULL columns = 0. | Critical |
-| Visitor Count Reconciliation | `visitor_reports` | Confirm visitor counts were not lost or changed during loading. | Sum of `total_visitors` in the approved input batch equals the sum of `total_visitors` loaded into the target for the same batch. | Critical |
-| Accommodation Count Reconciliation | `accommodation_reports` | Confirm accommodation statistics were loaded accurately. | Source batch totals for applicable numeric columns equal their corresponding target totals for the same batch. | Critical |
-| Room Occupancy Reconciliation | `room_occupancy_details` | Confirm room-level occupancy information was loaded accurately. | Source batch totals for applicable numeric columns equal their corresponding target totals for the same batch. | Critical |
+| Visitor Count Reconciliation | `visitor_reports` | Confirm visitor counts were not lost or changed during loading. | Sum of `total_visitors` in the approved input batch equals the sum of `total_visitors` loaded into the target for the same incoming primary keys. | Critical |
+| Accommodation Count Reconciliation | `accommodation_reports` | Confirm accommodation statistics were loaded accurately. | Source batch totals for applicable numeric columns equal their corresponding target totals for the same incoming primary keys. | Critical |
+| Room Occupancy Reconciliation | `room_occupancy_details` | Confirm room-level occupancy information was loaded accurately. | Source batch totals for applicable numeric columns equal their corresponding target totals for the same incoming primary keys. | Critical |
 | Load Error Check | Load execution logs and audit metadata | Identify errors or interruptions during loading. | No unresolved SQL errors, constraint violations, or interrupted operations are recorded for a successful batch. | Critical |
 | Batch Status Verification | Proposed `pipeline_audit.load_log` | Confirm that the batch has completed successfully. | Batch status is recorded as `SUCCESS` only after all required post-load checks pass. | Critical |
 
-## 5.2 Reconciliation Rules
+### 5.2 Reconciliation Rules
 
 The following rules are applied when verifying the loaded data:
 
 - **Record reconciliation:** The number of records received by the Data Load Stage must equal the number of records loaded plus records rejected during loading. Records already rejected during transformation are excluded.
-- **Row count verification:** The target record count must match the approved transformation output count, adjusted for any records rejected during loading.
+- **Row count verification:** The target count for incoming primary keys must match the transformation output count. Do not compare the entire incremental target table to a single batch.
 - **Key validation:** Each target table must contain unique primary key values.
 - **Referential integrity:** Every dependent record must reference an existing parent record through its foreign key.
 - **Required fields:** All columns defined as NOT NULL must contain values.
-- **Aggregate reconciliation:** Numeric totals in the approved transformed input must match the corresponding totals in the target database for the same batch.
+- **Aggregate reconciliation:** Numeric totals in the approved transformed input must match the corresponding totals in the target database for the same incoming primary keys.
 - **Load completion:** A batch is considered successful only when all critical validation checks pass and no unresolved loading errors remain.
 
 
-# 6. Load Metadata and Log Specification
+### 5.3 Atomic Batch Reconciliation
+
+For a successful batch, received = inserted + updated + rejected, with zero load-level rejects. Count existing keys processed by upsert as updated, even if values are unchanged. Compare target values and aggregates using incoming primary keys. Transformation rejects are excluded. For a failed batch, committed inserts and updates are zero; received = rejected + not committed (excluding rejected records). Record attempted writes separately. Roll back on any critical failure.
+
+## 6. Load Metadata and Log Specification
 
 The Data Load Stage maintains metadata and execution logs to monitor each batch loading operation and provide traceability between the Extraction, Transformation, and Data Load Stages. These records capture the batch information, target tables, loading results, validation outcomes, and errors encountered during execution.
 
@@ -411,22 +425,29 @@ The Data Load Stage maintains metadata and execution logs to monitor each batch 
 *Note: The example values are illustrative and do not represent confirmed production execution logs.*
 
 
-# 7. Log Retention, Rejected Data, and Access
+### 6.2 Log Storage and Purpose
+
+Proposed storage: `pipeline_audit.load_log`, `pipeline_audit.batch_records` (batch ID, table and primary key), and `pipeline_audit.rejected_records`. Record failure details separately after rollback; use restricted local logs if the database is unavailable. Logs support monitoring (counts and duration), auditing (run IDs and code version), lineage (linked extraction and transformation runs), troubleshooting (errors and rejects), and recovery (safe reruns).
+
+Validation results use `PASS`/`FAIL`; execution uses `SUCCESS`/`FAILED`; automatic acceptance uses `APPROVED`/`REJECTED`. A stage not executed has no execution result.
+
+## 7. Log Retention, Rejected Data, and Access
 
 The Data Load Stage maintains loading logs, audit records, and rejected data to support monitoring, troubleshooting, auditing, and batch recovery. These records are stored separately from the main reporting tables to prevent operational logging information from affecting the reporting datasets.
 
-## 7.1 Log and Rejected Data Retention
+### 7.1 Log and Rejected Data Retention
 
 | Item | Storage Location | Retention Period | Purpose |
 |---|---|---|---|
 | Operational Load Logs | Proposed `pipeline_audit.load_log` table | 90 days | Supports monitoring, troubleshooting, and investigation of recent loading executions. |
+| Historical Batch Membership | `pipeline_audit.batch_records` | 1 year | Batch lineage |
 | Audit Records | Proposed `pipeline_audit` schema | 1 year | Maintains historical records of batch executions, validation results, and loading activities for auditing and traceability. |
 | Rejected Records | Proposed `pipeline_audit.rejected_records` table or restricted rejection files | 90 days | Preserves records that failed during loading for investigation and correction. |
 | Error Details | Proposed `pipeline_audit` schema | 90 days | Stores error codes, error messages, affected tables, and failure details for troubleshooting. |
 
 The retention periods are proposed operational policies and must be finalized before implementation. Logs and rejected records must not be deleted before their retention periods expire or while they are still needed for troubleshooting, auditing, or recovery.
 
-## 7.2 Access Permissions
+### 7.2 Access Permissions
 
 Access to load logs, audit records, and rejected data is controlled through database roles and permissions.
 
@@ -439,7 +460,7 @@ Access to load logs, audit records, and rejected data is controlled through data
 
 
 
-## 7.3 Rejected Data Management
+### 7.3 Rejected Data Management
 
 
 The following rules apply:
@@ -453,7 +474,7 @@ The following rules apply:
 
 Since the proposed loading strategy uses a single transaction for the entire batch, a critical loading failure causes the entire batch to roll back. Rejection details must therefore be captured separately so that the cause of failure can still be investigated after rollback.
 
-## 7.4 Archiving and Deletion Rules
+### 7.4 Archiving and Deletion Rules
 
 Operational logs, audit records, and rejected data follow defined retention and deletion procedures.
 
@@ -465,7 +486,7 @@ Operational logs, audit records, and rejected data follow defined retention and 
 - **Responsibility:** Authorized database administrators perform approved archival and deletion operations.
 
 
-## 7.5 Backup and Recovery
+### 7.5 Backup and Recovery
 
 Before major loading operations or significant target database changes, a database backup or snapshot is recommended to support recovery in case of unexpected failures.
 
@@ -477,7 +498,7 @@ The following backup rules apply:
 - Recovery procedures must be tested to ensure that backups can be restored when needed.
 - Failed batch transactions are rolled back before retrying, preventing partial records from remaining in the target tables.
 
-## 7.6 Retention and Access Policy
+### 7.6 Retention and Access Policy
 
 The Data Load Stage follows these retention and access principles:
 
@@ -490,39 +511,49 @@ The Data Load Stage follows these retention and access principles:
 
 These policies ensure that VistaBalayan load logs and rejected records remain available for operational monitoring, historical auditing, troubleshooting, and recovery.
 
-# 8. Load Acceptance, Rollback, and Completion Rules
+## 8. Load Acceptance, Rollback, and Completion Rules
 
-The Load Acceptance, Rollback, and Completion Stage defines the conditions for determining whether a batch has been successfully loaded into the VistaBalayan Reporting Database. It establishes the acceptance criteria, manual review requirements, failure handling procedures, and completion notifications to ensure that only validated data becomes available for reporting and analysis.
+All decisions are automatic. Manual Review is not required.
 
-## 8.1 Decision Rules
+### 8.1 Decision Rules
 
-The following rules determine the final status of each batch:
+| Condition | Execution Status | Acceptance | Pipeline Action | Decision Type |
+|---|---|---|---|---|
+| All critical checks pass, counts reconcile and commit succeeds | SUCCESS | APPROVED | Complete and publish batch | Automatic |
+| Non-critical warnings only; integrity unaffected and commit succeeds | SUCCESS | APPROVED | Log warnings and complete | Automatic |
+| Critical pre-load check fails | FAILED | REJECTED | Stop without target writes | Automatic |
+| Critical post-load check or SQL operation fails | FAILED | REJECTED | Roll back entire batch and stop | Automatic |
+| Extraction or Transformation fails | Not executed | Not applicable | Do not run Load | Automatic |
+| Batch already successful | Not executed | Not applicable | Skip duplicate batch | Automatic |
 
-| Overall Condition | Acceptance Decision | Pipeline Action | Decision Type |
+### 8.2 Validation Summary and Pipeline Testing
+
+| Extraction | Transformation | Load | Pipeline Result |
 |---|---|---|---|
-| All target tables pass critical pre-load and post-load validation checks, and record reconciliation matches. | `APPROVED` | Commit the transaction, mark the batch as complete, and make the loaded data available for reporting. | Automatic |
-| All critical checks pass, but one or more non-critical warnings require confirmation. | `MANUAL_REVIEW` | Hold publication, record the warnings, and notify the responsible personnel for review. | Manual |
-| One or more critical validation checks fail before or after loading. | `REJECTED` | Roll back the entire batch transaction, record the failure details, and stop the loading process. | Automatic |
-| Database connection, storage, or temporary system availability issues prevent loading. | `FAILED` | Roll back the transaction, record the error, and perform the allowed retry procedure. | Automatic |
+| SUCCESS | SUCCESS | SUCCESS | SUCCESS |
+| FAILED | Not executed | Not executed | FAILED |
+| SUCCESS | FAILED | Not executed | FAILED |
+| SUCCESS | SUCCESS | FAILED | FAILED |
 
-## 8.2 Validation Summary and Final Decision
+The successful dataset must demonstrate all three stages completing. The failed extraction dataset must demonstrate that Transformation and Load do not execute. Additional tests should verify failed Transformation and Load rollback. These are expected results, not actual test evidence. Record actual run IDs, counts and logs separately.
 
-The following example illustrates how the overall batch decision is determined based on the validation results of the four target tables.
+### 8.3 Rollback and Retry
 
-| Validation Summary | Result |
-|---|---|
-| `reporting.establishments` load | PASS |
-| `reporting.visitor_reports` load | PASS |
-| `reporting.accommodation_reports` load | PASS |
-| `reporting.room_occupancy_details` load | PASS |
-| Pre-load validation | PASS |
-| Post-load validation | PASS |
-| Record reconciliation | PASS |
-| Overall Load | APPROVED |
+| Failure | Action | Retry |
+|---|---|---|
+| Failed upstream stage | Do not execute Load | None by Load |
+| Invalid handover, schema, keys or reconciliation | Stop; roll back if applicable | Rerun after correction and successful upstream validation |
+| Temporary connection failure or lock | Roll back if applicable | Proposed maximum 2 retries, 30 seconds apart |
+| Insufficient storage | Stop and roll back if applicable | Rerun after resolution |
+| Retry limit exceeded | Record FAILED and REJECTED | Stop pipeline |
 
-The final batch status is determined by the combined validation results. A batch is approved only when all critical checks pass, record reconciliation matches, and the transaction is successfully committed. Batches requiring review or experiencing critical failures must follow the corresponding manual review or rejection procedures before their data can be made available for reporting.
+The retry policy is proposed, not verified. Once a final FAILED status is assigned, the pipeline stops. Failure and rejection logs must survive rollback.
 
-# 9. Common Load Problems and Mitigation
+### 8.4 Completion and Notification
+
+After successful commit, make validated data available for reporting. Record run IDs, batch ID/window, tables, received/inserted/updated/rejected counts, pre/post validation, duration and final status. Provide a completion summary to the Pipeline Operator and authorized reporting personnel. Provide failure details to the Pipeline Operator and responsible technical personnel through execution logs. External automated notifications are not confirmed.
+
+## 9. Common Load Problems and Mitigation
 
 The Data Load Stage may encounter several operational and technical problems while transferring approved transformed tourism datasets into the VistaBalayan Reporting Database. These problems may affect batch completion, data accuracy, referential integrity, database availability, and reporting reliability.
 
@@ -530,7 +561,7 @@ This section identifies potential loading problems based on the proposed Postgre
 
 The following problems and mitigation procedures are considered in the design of the Data Load Stage.
 
-## 9.1 Common Load Problems and Mitigation Table
+### 9.1 Common Load Problems and Mitigation Table
 
 | Problem | Possible Cause | Impact on the Load Process | Proposed Solution or Mitigation |
 |---|---|---|---|
@@ -545,9 +576,9 @@ The following problems and mitigation procedures are considered in the design of
 | **Insufficient Database Storage** | The reporting database has limited available storage, accumulated historical records, or insufficient space for temporary staging tables and incoming datasets. | The loading operation may fail during bulk insertion or transaction execution. The batch may not complete and must not be marked as successful. | Monitor available database storage before loading. Estimate the storage requirements of incoming datasets, maintain sufficient database capacity, and review storage utilization regularly. Record storage-related failures and retry after the issue is resolved. |
 | **Slow Batch Loading Performance** | Large transformed datasets, inefficient SQL operations, row-by-row insertion, or excessive database resource usage increase loading time. | The batch may exceed its expected completion time of 30 minutes, delay reporting availability, and interfere with other database operations. | Use PostgreSQL COPY for bulk loading into temporary staging tables and SQL INSERT with UPSERT logic for transferring validated records into target tables. Monitor execution duration and optimize database queries and indexes when necessary. |
 | **Audit Log or Metadata Recording Failure** | The pipeline audit schema is unavailable, the loading account lacks write permissions, or an error occurs while recording batch execution details. | Batch execution results may not be properly recorded, making it difficult to trace loading activities, identify failures, and verify whether a batch was successfully completed. | Verify audit schema availability and write permissions before loading. Record the run ID, transformation run ID, batch ID, record counts, execution timestamps, and validation results. Do not mark a batch as successful without the required audit information. |
-| **Incorrect or Incomplete Batch Handover** | The Transformation Stage provides missing datasets, incomplete metadata, an unapproved handover status, or inconsistent batch identifiers. | The loading process may use incomplete or unverified input, resulting in inaccurate records or loss of traceability between pipeline stages. | Require all four transformed datasets and complete handover metadata before loading. Verify the transformation run ID, extraction run ID, batch ID, batch window, record counts, validation results, and APPROVED handover status. Stop loading when required information is missing or inconsistent. |
+| **Incorrect or Incomplete Batch Handover** | The Transformation Stage provides missing datasets, incomplete metadata, a failed or incomplete handover status, or inconsistent batch identifiers. | The loading process may use incomplete or unverified input, resulting in inaccurate records or loss of traceability between pipeline stages. | Require all four transformed datasets and complete handover metadata before loading. Verify the transformation run ID, extraction run ID, batch ID, batch window, record counts, validation results, and successful transformation status and passing validation results. Stop loading when required information is missing or inconsistent. |
 
-## 9.2 Load Problem Handling and Recovery Procedures
+### 9.2 Load Problem Handling and Recovery Procedures
 
 To maintain data integrity and ensure that loading problems are handled consistently, the following procedures must be followed:
 
@@ -567,7 +598,7 @@ To maintain data integrity and ensure that loading problems are handled consiste
 
 8. **Completion Logging:** The final batch status must be recorded in the pipeline audit metadata. Only batches that pass all critical validation checks and are successfully committed may receive a `SUCCESS` loading status and an `APPROVED` final acceptance decision.
 
-## 9.3 Monitoring and Maintenance Recommendations
+### 9.3 Monitoring and Maintenance Recommendations
 
 The following monitoring activities are recommended to maintain the reliability and performance of the VistaBalayan Data Load Stage:
 
@@ -580,7 +611,7 @@ The following monitoring activities are recommended to maintain the reliability 
 - **Backup and Recovery:** Maintain recoverable database backups and periodically verify that the restoration procedures work as expected.
 - **Access Control Monitoring:** Review the permissions of the `vistabalayan_loader` database role to ensure that it has only the necessary privileges for loading and audit operations.
 
-## 9.4 Summary
+### 9.4 Summary
 
 The identification and mitigation of common loading problems help ensure that the VistaBalayan Data Load Stage remains reliable, traceable, and consistent with the approved Transformation Stage output. Through controlled batch processing, incremental UPSERT operations, transaction management, validation checks, and audit logging, potential loading failures can be detected and addressed before they affect the reporting database.
 
