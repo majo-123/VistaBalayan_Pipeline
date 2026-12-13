@@ -203,3 +203,63 @@ class Member2Cases(unittest.TestCase):
         inserted, updated = insert_or_update(conn, "establishments", ["establishment_id", "establishment_name"], [{"establishment_id": "e1", "establishment_name": "Stay"}], "establishment_id", "BATCH")
         self.assertEqual((inserted, updated), (0, 1))
         self.assertFalse(any(sql.startswith("INSERT INTO") for sql, _ in conn.statements))
+<<<<<<< HEAD
+=======
+
+# HARRY
+class Member3Cases(unittest.TestCase):
+    def test_L3_new_record_identification(self):
+        conn = FakeConnection(existing=False)
+        inserted, updated = insert_or_update(conn, "establishments", ["establishment_id", "establishment_name"], [{"establishment_id": "e2", "establishment_name": "New"}], "establishment_id", "BATCH")
+        self.assertEqual((inserted, updated), (1, 0))
+        self.assertEqual(conn.statements[-1][1][0], "e2")
+
+    def test_L4_database_connection_error_handling(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("pipeline.load.read_handover", return_value={"status": "APPROVED", "batch_id": "BATCH"}), patch("pipeline.load.sqlite3.connect", side_effect=ConnectionError("offline")), patch("pipeline.load.insert_or_update") as insert:
+            result = load(Path(tmp), Path(tmp) / "handover.json", Path(tmp) / "target.sqlite", Path(tmp) / "logs")
+        self.assertEqual(result["status"], "FAILED")
+        self.assertIn("offline", result["errors"][0]["error_message"])
+        insert.assert_not_called()
+
+    def test_L5_data_integrity_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory, _, handover, _ = fixture(Path(tmp))
+            path = directory / "visitor_reports_transformed.csv"
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write("v2,missing-parent,2026-01-02,5\n")
+            handover["record_counts"]["visitor_reports"] = 2
+            with self.assertRaisesRegex(ValueError, "orphan"):
+                validate_inputs(directory, handover)
+
+    def test_L6_successful_loading_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory, _, handover, _ = fixture(Path(tmp))
+            accommodation = directory / "accommodation_reports_transformed.csv"
+            accommodation.write_text(accommodation.read_text(encoding="utf-8").replace("occupied_rooms", "rooms_occupied"), encoding="utf-8")
+            _, rows, checks = validate_inputs(directory, handover)
+        self.assertEqual(sum(map(len, rows.values())), 4)
+        self.assertEqual(rows["accommodation_reports"][0]["occupied_rooms"], "5")
+        self.assertTrue(checks and all(check["status"] == "PASS" for check in checks))
+
+    def test_L7_loading_failure_handling(self):
+        conn = FakeConnection()
+        with tempfile.TemporaryDirectory() as tmp, patch("pipeline.load.read_handover", return_value={"status": "APPROVED", "transformation_run_id": "TRN", "batch_id": "BATCH", "record_counts": {}}), patch("pipeline.load.sqlite3.connect", return_value=conn), patch("pipeline.load.create_schema"), patch("pipeline.load.validate_inputs", return_value=({}, {name: [{key: "one"}] for name, _, key, _ in TABLES}, [])), patch("pipeline.load.insert_or_update", side_effect=RuntimeError("constraint violation")):
+            result = load(Path(tmp), Path(tmp) / "handover.json", Path(tmp) / "target.sqlite", Path(tmp) / "logs")
+        self.assertEqual(result["status"], "FAILED")
+        self.assertTrue(conn.rollback_called)
+        self.assertIn("constraint violation", result["errors"][0]["error_message"])
+
+    def test_L8_successful_database_insertion(self):
+        conn = FakeConnection()
+        rows = {name: [{key: "one"}] for name, _, key, _ in TABLES}
+        with tempfile.TemporaryDirectory() as tmp, patch("pipeline.load.read_handover", return_value={"status": "APPROVED", "transformation_run_id": "TRN", "batch_id": "BATCH", "record_counts": {}}), patch("pipeline.load.sqlite3.connect", return_value=conn), patch("pipeline.load.create_schema"), patch("pipeline.load.validate_inputs", return_value=({}, rows, [])), patch("pipeline.load.insert_or_update", return_value=(1, 0)) as insert, patch("pipeline.load.post_load_checks", return_value=[]), patch("pipeline.load.calculate_performance_summary", return_value=[]):
+            result = load(Path(tmp), Path(tmp) / "handover.json", Path(tmp) / "target.sqlite", Path(tmp) / "logs")
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(result["records_inserted"], 4)
+        self.assertEqual(insert.call_count, 4)
+        self.assertTrue(conn.commit_called)
+        self.assertFalse(conn.rollback_called)
+
+if __name__ == "__main__":
+    unittest.main()
+>>>>>>> 51bdbd99a9b9c1f44be2d71adb953c385db1aa57
