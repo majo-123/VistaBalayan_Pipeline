@@ -1,6 +1,5 @@
 # SQA final: 19 unit testing cases
 
-Source: supplied `final_project_sqa.pdf`, pages 2–6. Labels E/T/L are repository navigation aliases, **not** identifiers printed in the PDF. The **19 mocked cases live in the separate private** [`ninyorico/VistaBalayan_ETL_Unit_Tests`](https://github.com/ninyorico/VistaBalayan_ETL_Unit_Tests) repository: seven in `test/test_member_1.py`, six in `test/test_member_2.py`, and six in `test/test_member_3.py`. The published application repository intentionally contains no `test/` folder. Run discovery **from the test repository** with `PYTHONPATH` pointing to a compatible application checkout, as shown in [`USAGE.md`](../../USAGE.md). Mocked source/DB behavior is separate from a live ETL run.
 
 | Alias | Case name from PDF | Test method | Project-specific expected rule |
 |---|---|---|---|
